@@ -8,11 +8,11 @@ import {
   SpotlightGrid,
   TextReveal,
 } from "@/components/ui/interactive";
-import { HeroMiniCanvas } from "@/components/platform/hero/HeroMiniCanvas";
+import { HeroCanvasLoader } from "./HeroCanvasLoader";
 import { ResumePill } from "./ResumePill";
 
 const HEADLINE =
-  "Learn system design by watching a small architecture run, then read the idea in a story and in engineer language.";
+  "Learn system design by breaking a small architecture, inspecting its SLOs, and applying the fix that brings it back.";
 
 export function Hero() {
   return (
@@ -43,7 +43,7 @@ export function Hero() {
 
           <ScrollReveal delay={0.22} y={18}>
             <p className="mt-6 max-w-xl text-pretty text-[15px] leading-relaxed text-content-secondary">
-              Free in your browser, no account. Every lesson is a system you can touch, break, and put back together — at your own pace.
+              Free in your browser, no account. Every lesson is a system you can touch: break it, inspect the evidence, apply one fix, and watch it stabilize.
             </p>
           </ScrollReveal>
 
@@ -89,7 +89,7 @@ export function Hero() {
               </span>
               <span aria-hidden="true" className="pointer-events-none absolute inset-px rounded-2xl bg-ink" />
               <div className="relative">
-                <HeroMiniCanvas />
+                <HeroCanvasLoader />
               </div>
             </div>
           </ScrollReveal>

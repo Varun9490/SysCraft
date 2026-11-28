@@ -206,6 +206,77 @@ export const TOPIC_EXPERIMENTS: Record<string, TopicExperiment[]> = {
     },
   ],
 
+  "fanout-strategies": [
+    {
+      id: "f1-push",
+      title: "A — Push every timeline",
+      situation:
+        "Ordinary authors with a small celebrity tail. Fan-out-on-write copies each post into every follower's inbox at send time.",
+      watchFor: "Write amplification near the average follower count; reads are a single cheap fetch.",
+      params: {
+        strategy: "write",
+        authors: 100_000,
+        followers: 200,
+        postsPerAuthorPerDay: 2,
+        readsPerUserPerDay: 30,
+        celebrityShare: 0.01,
+        celebrityMultiplier: 1_000,
+        hybridThreshold: 2_000,
+      },
+    },
+    {
+      id: "f2-celebrity",
+      title: "B — The celebrity storm",
+      situation:
+        "Same push design, but two percent of authors are ten-thousand-times-more-followed celebrities. One post now has a five-million-follower audience.",
+      watchFor: "Inbox writes per post jump into the six figures — the write path, not the read path, melts.",
+      params: {
+        strategy: "write",
+        authors: 100_000,
+        followers: 500,
+        postsPerAuthorPerDay: 2,
+        readsPerUserPerDay: 30,
+        celebrityShare: 0.02,
+        celebrityMultiplier: 10_000,
+        hybridThreshold: 2_000,
+      },
+    },
+    {
+      id: "f3-read",
+      title: "C — Assemble on read",
+      situation:
+        "Identical celebrity-heavy graph, but posts are stored once and each timeline merges its followees on read.",
+      watchFor: "Writes collapse to one row per post; the cost moves into read fan-in and tail latency.",
+      params: {
+        strategy: "read",
+        authors: 100_000,
+        followers: 500,
+        postsPerAuthorPerDay: 2,
+        readsPerUserPerDay: 30,
+        celebrityShare: 0.02,
+        celebrityMultiplier: 10_000,
+        hybridThreshold: 2_000,
+      },
+    },
+    {
+      id: "f4-hybrid",
+      title: "D — Switch the threshold",
+      situation:
+        "Hybrid pushes authors below the threshold and assembles larger accounts on read. The threshold sits between an ordinary author and a celebrity.",
+      watchFor: "Write amplification drops back to ordinary levels while read fan-in is only the celebrity followees.",
+      params: {
+        strategy: "hybrid",
+        authors: 100_000,
+        followers: 500,
+        postsPerAuthorPerDay: 2,
+        readsPerUserPerDay: 30,
+        celebrityShare: 0.02,
+        celebrityMultiplier: 10_000,
+        hybridThreshold: 5_000,
+      },
+    },
+  ],
+
   "cdn-and-edge": [
     {
       id: "edge-floor",

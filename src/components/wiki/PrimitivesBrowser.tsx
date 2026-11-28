@@ -4,10 +4,14 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, BookOpen, CheckCircle2, Clock, Cpu, FlaskConical, HardDrive, Search, ShieldCheck, Sparkles, Wrench, XCircle } from '@/components/ui/icons';
 import { Markdown } from '@/components/Markdown';
+import { MasteryDepthDial } from '@/components/learning/MasteryDepthDial';
 import { ShinyText } from '@/components/ui/reactbits/ShinyText';
 import { SEED_RESOURCES } from '@/data/seedResources';
 import { canvasHrefWithAdd } from '@/store/canvasDeepLink';
 import type { ResourceCategory, ResourceDefinition } from '@/types/resource';
+import { MASTERY_DEPTH_META, type MasteryDepth } from '@/learning/platform/types';
+import { getPrimitiveMasteryContent } from '@/learning/mastery/masteryContent';
+import { useMasteryDepth, useMasteryScrollAnchor } from '@/learning/mastery/useMasteryDepth';
 
 /**
  * The primitives library: every canvas block (the full cloud + Kubernetes
@@ -71,7 +75,34 @@ function SpecRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+function PrimitiveDepthPanel({ primitive, depth }: { primitive: ResourceDefinition; depth: MasteryDepth }) {
+  const mastery = useMemo(() => getPrimitiveMasteryContent(primitive, depth), [primitive, depth]);
+
+  return (
+    <section className="mt-7 rounded-xl border border-brass/30 bg-brass/[0.04] p-5" aria-label={`${MASTERY_DEPTH_META[depth].label} depth`}>
+      <div className="flex flex-wrap items-baseline gap-2">
+        <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-brass">
+          {MASTERY_DEPTH_META[depth].label} depth
+        </p>
+        <span className="text-[11.5px] text-zinc-500">{MASTERY_DEPTH_META[depth].hint}</span>
+      </div>
+      <p className="mt-2 text-[13px] leading-relaxed text-zinc-200">{mastery.lede}</p>
+      <div className="mt-4 space-y-4">
+        {mastery.sections.map((item) => (
+          <div key={item.id}>
+            <h3 className="text-[12.5px] font-semibold text-zinc-100">{item.title}</h3>
+            <p className="mt-1 whitespace-pre-wrap text-[12.5px] leading-[1.75] text-zinc-300">{item.body}</p>
+            <p className="mt-1 text-[10px] uppercase tracking-[0.08em] text-zinc-600">Source · {item.source}</p>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function PrimitivesBrowser({ primitives = SEED_RESOURCES }: { primitives?: ResourceDefinition[] }) {
+  const { depth, setDepth } = useMasteryDepth();
+  useMasteryScrollAnchor(depth);
   const [category, setCategory] = useState<ResourceCategory | 'all'>('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>(() => primitives[0]?.id ?? '');
@@ -196,6 +227,10 @@ export function PrimitivesBrowser({ primitives = SEED_RESOURCES }: { primitives?
               );
             })}
           </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <MasteryDepthDial id="primitives" depth={depth} onChange={setDepth} />
+            <span className="text-[11.5px] text-zinc-500">Read each block at your depth.</span>
+          </div>
         </div>
 
         <div className="grid gap-5 lg:grid-cols-[300px_1fr]">
@@ -312,6 +347,8 @@ export function PrimitivesBrowser({ primitives = SEED_RESOURCES }: { primitives?
                 </p>
                 <Markdown source={selected.encyclopediaMarkdown} />
               </div>
+
+              <PrimitiveDepthPanel primitive={selected} depth={depth} />
 
               {/* Trade-offs */}
               {selected.tradeOffs.length > 0 && (

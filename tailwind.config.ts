@@ -84,6 +84,10 @@ const config: Config = {
           DEFAULT: "rgb(var(--line) / <alpha-value>)",
           strong: "rgb(var(--line-strong) / <alpha-value>)",
         },
+        hairline: "rgb(var(--hairline) / <alpha-value>)",
+        /* Interactive focus is its own token — brass is the product accent,
+           not a state or focus colour. One place to tune ring contrast. */
+        focus: "rgb(var(--focus) / <alpha-value>)",
         content: {
           DEFAULT: "rgb(var(--content) / <alpha-value>)",
           secondary: "rgb(var(--content-secondary) / <alpha-value>)",
@@ -94,15 +98,28 @@ const config: Config = {
           bright: "rgb(var(--accent-bright) / <alpha-value>)",
           deep: "rgb(var(--accent-deep) / <alpha-value>)",
         },
-        success: "rgb(var(--success) / <alpha-value>)",
+        /* Semantic state tokens. Legacy `success`/`danger`/`info` names stay
+           as aliases so existing call sites keep working while the semantic
+           vocabulary becomes the source of truth. None of these borrow the
+           brass accent — states must read independently of the theme. */
+        healthy: "rgb(var(--healthy) / <alpha-value>)",
+        success: "rgb(var(--healthy) / <alpha-value>)",
         warning: "rgb(var(--warning) / <alpha-value>)",
-        danger: "rgb(var(--danger) / <alpha-value>)",
-        info: "rgb(var(--info) / <alpha-value>)",
+        failure: "rgb(var(--failure) / <alpha-value>)",
+        breach: "rgb(var(--breach) / <alpha-value>)",
+        danger: "rgb(var(--failure) / <alpha-value>)",
+        shield: "rgb(var(--shield) / <alpha-value>)",
+        info: "rgb(var(--shield) / <alpha-value>)",
+        /* Surface aliases: `panel` is the raised popover surface. */
+        panel: "rgb(var(--surface-overlay) / <alpha-value>)",
       },
       boxShadow: {
         card: "inset 0 1px 0 0 rgb(var(--content) / 0.04), 0 24px 48px -30px rgb(0 0 0 / 0.9)",
         lift: "0 36px 70px -42px rgb(0 0 0 / 0.95)",
         "top-hair": "inset 0 1px 0 0 rgb(var(--content) / 0.06)",
+        /* Focus and glass rings are drawn with box-shadow (no box-model shift). */
+        focus: "0 0 0 3px rgb(var(--focus) / 0.35)",
+        glass: "inset 0 1px 0 0 rgb(var(--content) / 0.06), 0 18px 42px -30px rgb(0 0 0 / 0.65)",
       },
       backgroundImage: {
         "brass-sheen":

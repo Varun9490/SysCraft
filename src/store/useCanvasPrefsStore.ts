@@ -16,29 +16,106 @@ export type AccentThemeId = "brass" | "copper" | "sage" | "slate" | "plum" | "te
  * Curated accent themes. Every entry is deliberately desaturated so it stays
  * inside the warm-charcoal design language — no saturated neon, no hue that
  * fights the status colours. `hex` is only used for the picker swatch.
+ *
+ * Each theme carries two triples. The dark triple reads on the charcoal canvas
+ * (dark ink on a filled CTA); the light triple is deepened so the *same* CTA —
+ * `bg-brass` with `text-ink`, where light ink is near-white — still reaches
+ * WCAG AA, and so accent text reaches AA on --surface-raised and on the darker
+ * --surface-overlay used by selected command-palette rows. Every light triple
+ * below clears 4.5:1 on both surfaces; none borrows a status colour.
  */
-export const ACCENT_THEMES: Record<
-  AccentThemeId,
-  { label: string; accent: string; accentBright: string; accentDeep: string; hex: string }
-> = {
-  brass: { label: "Brass", accent: "205 168 106", accentBright: "219 187 134", accentDeep: "154 118 66", hex: "#CDA86A" },
-  copper: { label: "Copper", accent: "198 132 96", accentBright: "216 158 122", accentDeep: "150 92 60", hex: "#C68460" },
-  sage: { label: "Sage", accent: "148 170 122", accentBright: "174 192 152", accentDeep: "104 126 84", hex: "#94AA7A" },
-  slate: { label: "Slate", accent: "132 160 178", accentBright: "158 184 200", accentDeep: "92 118 136", hex: "#84A0B2" },
-  plum: { label: "Plum", accent: "172 140 168", accentBright: "196 168 192", accentDeep: "128 100 126", hex: "#AC8CA8" },
-  teal: { label: "Teal", accent: "116 168 160", accentBright: "146 192 184", accentDeep: "80 128 122", hex: "#74A8A0" },
+export interface AccentTheme {
+  label: string;
+  accent: string;
+  accentBright: string;
+  accentDeep: string;
+  /** Deepened triple used when `html.theme-light` is active. */
+  accentLight: string;
+  accentBrightLight: string;
+  accentDeepLight: string;
+  hex: string;
+}
+
+export const ACCENT_THEMES: Record<AccentThemeId, AccentTheme> = {
+  brass: {
+    label: "Brass",
+    accent: "205 168 106",
+    accentBright: "219 187 134",
+    accentDeep: "154 118 66",
+    accentLight: "124 90 42",
+    accentBrightLight: "112 80 36",
+    accentDeepLight: "92 66 30",
+    hex: "#CDA86A",
+  },
+  copper: {
+    label: "Copper",
+    accent: "198 132 96",
+    accentBright: "216 158 122",
+    accentDeep: "150 92 60",
+    accentLight: "130 80 50",
+    accentBrightLight: "118 70 42",
+    accentDeepLight: "96 60 36",
+    hex: "#C68460",
+  },
+  sage: {
+    label: "Sage",
+    accent: "148 170 122",
+    accentBright: "174 192 152",
+    accentDeep: "104 126 84",
+    accentLight: "74 98 56",
+    accentBrightLight: "62 86 46",
+    accentDeepLight: "48 68 36",
+    hex: "#94AA7A",
+  },
+  slate: {
+    label: "Slate",
+    accent: "132 160 178",
+    accentBright: "158 184 200",
+    accentDeep: "92 118 136",
+    accentLight: "64 88 104",
+    accentBrightLight: "48 70 84",
+    accentDeepLight: "36 54 66",
+    hex: "#84A0B2",
+  },
+  plum: {
+    label: "Plum",
+    accent: "172 140 168",
+    accentBright: "196 168 192",
+    accentDeep: "128 100 126",
+    accentLight: "106 78 102",
+    accentBrightLight: "86 60 82",
+    accentDeepLight: "68 46 64",
+    hex: "#AC8CA8",
+  },
+  teal: {
+    label: "Teal",
+    accent: "116 168 160",
+    accentBright: "146 192 184",
+    accentDeep: "80 128 122",
+    accentLight: "34 94 88",
+    accentBrightLight: "26 74 70",
+    accentDeepLight: "20 56 52",
+    hex: "#74A8A0",
+  },
 };
 
 export const ACCENT_THEME_IDS: AccentThemeId[] = ["brass", "copper", "sage", "slate", "plum", "teal"];
 
-/** Applies a theme's accent triple to the document root CSS variables. */
-export function applyAccentTheme(id: AccentThemeId): void {
+/**
+ * Applies a theme's accent triple to the document root CSS variables.
+ * Inline variables intentionally outrank the stylesheet so the chosen accent
+ * wins over the default ramp; passing `light` (or letting us read
+ * `html.theme-light`) picks the AA-safe triple for the active colour scheme.
+ */
+export function applyAccentTheme(id: AccentThemeId, light?: boolean): void {
   if (typeof document === "undefined") return;
   const theme = ACCENT_THEMES[id] ?? ACCENT_THEMES.brass;
+  const isLight = light ?? document.documentElement.classList.contains("theme-light");
   const root = document.documentElement;
-  root.style.setProperty("--accent", theme.accent);
-  root.style.setProperty("--accent-bright", theme.accentBright);
-  root.style.setProperty("--accent-deep", theme.accentDeep);
+  root.style.setProperty("--accent", isLight ? theme.accentLight : theme.accent);
+  root.style.setProperty("--accent-bright", isLight ? theme.accentBrightLight : theme.accentBright);
+  root.style.setProperty("--accent-deep", isLight ? theme.accentDeepLight : theme.accentDeep);
+  root.style.setProperty("--platform-accent-ink", isLight ? theme.accentLight : theme.accent);
 }
 
 export interface CanvasPrefs {

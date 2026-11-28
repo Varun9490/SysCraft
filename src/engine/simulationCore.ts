@@ -5,14 +5,18 @@ import type { ResourceCategory, StorageEngine } from "@/types/resource";
 import {
   CACHE_FLUSH_WARMUP_S,
   CYCLE_DAMPING_BASE,
+  RESOURCE_META_SCHEMA_VERSION,
   TICK_INTERVAL_S,
   type ChaosState,
-  type CircuitState,
   type EdgeFlow,
+  type EngineCircuitFrame,
+  type EngineStateFrame,
   type GraphEdge,
   type GraphNode,
   type GraphTopology,
   type NodeTelemetry,
+  type ResourceMetadataEnvelope,
+  type ResolvedResourceMeta,
   type SimTickSnapshot,
 } from "@/types/simulation";
 import {
@@ -72,19 +76,15 @@ export const CIRCUIT_RECOVER_ERROR = 0.2;
 export const CIRCUIT_RECOVER_TICKS = 20;
 export const DEFAULT_ENTRY_RPS = 500;
 
-export interface EngineEdgeCircuit {
-  state: CircuitState;
-  consecutiveErrorTicks: number;
-  openTicks: number;
-  halfOpenCalmTicks: number;
-}
+/** Aliases keep the DVR frame and the engine state structurally identical. */
+export type EngineEdgeCircuit = EngineCircuitFrame;
+export type SimulationEngineState = EngineStateFrame;
 
-export interface SimulationEngineState {
-  tick: number;
-  elapsedSeconds: number;
-  queueDepths: Record<string, number>;
-  edgeCircuits: Record<string, EngineEdgeCircuit>;
-  cacheEffectiveHit: Record<string, number>;
+export interface StepOptions {
+  /** Global load multiplier, carried out-of-band from React Flow nodes. */
+  scaleFactor?: number;
+  /** Versioned custom/seed resource physics resolved on the main thread. */
+  resourceMetadata?: ResourceMetadataEnvelope;
 }
 
 export interface StepResult {
@@ -92,15 +92,40 @@ export interface StepResult {
   nextState: SimulationEngineState;
 }
 
-interface ResourceMeta {
-  category: ResourceCategory;
-  storageEngine: StorageEngine;
-  costPerHourUsd: number;
-}
+type ResourceMeta = Pick<ResolvedResourceMeta, "category" | "storageEngine" | "costPerHourUsd">;
 
 const META_CACHE = new Map<string, ResourceMeta>();
 
-export function getResourceMeta(resourceId: string): ResourceMeta {
+/** Invalidate when the custom-resource registry changes or a new envelope arrives. */
+export function invalidateResourceMetaCache(): void {
+  META_CACHE.clear();
+}
+
+function fromEnvelope(
+  resourceId: string,
+  envelope: ResourceMetadataEnvelope | undefined,
+): ResourceMeta | null {
+  if (!envelope || envelope.version !== RESOURCE_META_SCHEMA_VERSION) return null;
+  const found = envelope.resources.find((r) => r.id === resourceId);
+  if (!found) return null;
+  return {
+    category: found.category,
+    storageEngine: found.storageEngine,
+    costPerHourUsd: sanitizeNonNegative(found.costPerHourUsd),
+  };
+}
+
+/**
+ * Envelope metadata is authoritative (version-checked) so a custom resource
+ * resolves identically on the main thread and inside the Worker. The registry
+ * lookup remains the fallback for callers that pass no envelope.
+ */
+export function resolveResourceMeta(
+  resourceId: string,
+  envelope?: ResourceMetadataEnvelope,
+): ResourceMeta {
+  const fromWire = fromEnvelope(resourceId, envelope);
+  if (fromWire) return fromWire;
   const cached = META_CACHE.get(resourceId);
   if (cached) return cached;
   const custom = getCustomResource(resourceId);
@@ -128,6 +153,10 @@ export function getResourceMeta(resourceId: string): ResourceMeta {
     : fallback;
   META_CACHE.set(resourceId, meta);
   return meta;
+}
+
+export function getResourceMeta(resourceId: string): ResourceMeta {
+  return resolveResourceMeta(resourceId);
 }
 
 export function isCacheLike(resourceId: string, category: ResourceCategory): boolean {
@@ -390,14 +419,19 @@ function assertFiniteSnapshot(snapshot: SimTickSnapshot): void {
 
 /**
  * Advance the simulation by one 50ms tick.
- * Deterministic: identical (topology, chaosState, prevTick) inputs always
- * produce identical snapshots.
+ * Deterministic: identical (topology, chaosState, prevTick, options) inputs
+ * always produce identical snapshots. `options` carries the global load
+ * factor and versioned resource metadata without touching React Flow nodes.
  */
 export function stepSimulationTick(
   topology: GraphTopology,
   chaosState: ChaosState,
   prevTick: SimulationEngineState,
+  options: StepOptions = {},
 ): StepResult {
+  const envelope = options.resourceMetadata ?? topology.resourceMetadata;
+  const resolveMeta = (resourceId: string): ResourceMeta => resolveResourceMeta(resourceId, envelope);
+  const scaleFactor = sanitizePositive(options.scaleFactor ?? topology.scaleFactor ?? 1, 1);
   const nodeIndex = buildNodeIndex(topology);
   const { outgoing, indegree } = buildAdjacency(topology);
   const backEdges = computeBackEdges(topology);
@@ -414,11 +448,14 @@ export function stepSimulationTick(
   }
 
   const baseInjection = new Map<string, number>();
+  let entryDemandRps = 0;
   for (const node of topology.nodes) {
     const penalty = penalties.get(node.id) ?? NO_PENALTY;
     const raw = sanitizeNonNegative(node.clientRps);
-    const injected = raw > 0 ? cappedMultiply(raw, penalty.arrivalMultiplier) : 0;
+    let injected = raw > 0 ? cappedMultiply(raw, penalty.arrivalMultiplier) : 0;
+    if (scaleFactor !== 1) injected = cappedMultiply(injected, scaleFactor);
     baseInjection.set(node.id, injected);
+    if ((indegree.get(node.id) ?? 0) === 0) entryDemandRps = cappedAdd(entryDemandRps, injected);
   }
 
   const circuits = new Map<string, EngineEdgeCircuit>();
@@ -443,7 +480,7 @@ export function stepSimulationTick(
         )
       : 0;
   for (const node of topology.nodes) {
-    const meta = getResourceMeta(node.resourceId);
+    const meta = resolveMeta(node.resourceId);
     if (!isCacheLike(node.resourceId, meta.category)) continue;
     const base = clamp01(node.cacheHitRate);
     const prev = prevTick.cacheEffectiveHit[node.id];
@@ -460,7 +497,7 @@ export function stepSimulationTick(
   }
 
   const computeOutput = (node: GraphNode, arrivalRps: number): number => {
-    const meta = getResourceMeta(node.resourceId);
+    const meta = resolveMeta(node.resourceId);
     const capacity = capacities.get(node.id) ?? 1;
     const served = Math.min(sanitizeNonNegative(arrivalRps), capacity);
     if (isCacheLike(node.resourceId, meta.category)) {
@@ -530,6 +567,7 @@ export function stepSimulationTick(
   let totalDropped = 0;
   let globalP99 = 0;
   let entryRps = 0;
+  let terminalServedRps = 0;
   let totalCost = 0;
 
   // One batched call replaces the per-node JS math object churn. The WASM
@@ -539,7 +577,7 @@ export function stepSimulationTick(
   const wasmInput = topology.nodes.length <= 96 ? beginPhysicsBatch() : null;
   if (wasmInput) {
     topology.nodes.forEach((node, index) => {
-      const meta = getResourceMeta(node.resourceId);
+      const meta = resolveMeta(node.resourceId);
       const lambda = sanitizeNonNegative(arrival.get(node.id) ?? 0);
       const capacity = capacities.get(node.id) ?? 1;
       writePhysicsNode(
@@ -568,7 +606,7 @@ export function stepSimulationTick(
   for (const node of topology.nodes) {
     const nodeSlot = nodeIndexCounter * PHYSICS_STRIDE;
     nodeIndexCounter += 1;
-    const meta = getResourceMeta(node.resourceId);
+    const meta = resolveMeta(node.resourceId);
     const penalty = penalties.get(node.id) ?? NO_PENALTY;
     const lambda = sanitizeNonNegative(arrival.get(node.id) ?? 0);
     const capacity = capacities.get(node.id) ?? 1;
@@ -701,6 +739,14 @@ export function stepSimulationTick(
     totalDropped = cappedAdd(totalDropped, Math.min(lambda, accountedDrops));
     if (p99 > globalP99) globalP99 = p99;
     if ((indegree.get(node.id) ?? 0) === 0) entryRps = cappedAdd(entryRps, outputRps);
+    if ((outgoing.get(node.id) ?? []).length === 0) {
+      // A terminal tier "serves" both forwarded requests and cache hits that
+      // are satisfied in place; both are successful user-visible responses.
+      const cacheHitsServed = resolveMeta(node.resourceId).category === "cache"
+        ? cappedMultiply(lambda, (effectiveHit.get(node.id) ?? clamp01(node.cacheHitRate)))
+        : 0;
+      terminalServedRps = cappedAdd(terminalServedRps, cappedAdd(outputRps, cacheHitsServed));
+    }
     totalCost = cappedAdd(
       totalCost,
       cappedMultiply(
@@ -731,19 +777,33 @@ export function stepSimulationTick(
     nextCircuits[edge.id] = nextCircuit(prev, targetTele?.errorRate ?? 0);
   }
 
-  const globalErrorRate = totalArrival > 0
+  // Honest aggregate semantics. Legacy fields keep their historical meaning:
+  // globalErrorRate is the arrival-weighted node error ratio, globalP99Ms is
+  // the worst node p99. The explicitly named fields below are path-aware.
+  const nodeErrorRatio = totalArrival > 0
     ? Math.min(1, cappedDivide(totalDropped, totalArrival))
     : 0;
+  const requestRps = entryRps > 0 ? entryRps : totalArrival;
+  const hasTerminal = topology.nodes.some((n) => (outgoing.get(n.id) ?? []).length === 0);
+  const requestErrorRate = hasTerminal && entryDemandRps > 0
+    ? clamp01(1 - cappedDivide(terminalServedRps, entryDemandRps))
+    : nodeErrorRatio;
   const tick = Math.floor(cappedAdd(prevTick.tick, 1));
   const snapshot: SimTickSnapshot = {
     tick,
     timestampMs: Math.round(cappedMultiply(elapsedSeconds, 1000)),
     nodes: nodeTelemetry,
     edges: edgeFlows,
-    globalRps: entryRps > 0 ? entryRps : totalArrival,
+    globalRps: requestRps,
     globalP99Ms: globalP99,
-    globalErrorRate,
+    globalErrorRate: nodeErrorRatio,
     totalCostPerHourUsd: totalCost,
+    worstNodeP99Ms: globalP99,
+    nodeErrorRatio,
+    requestRps,
+    requestErrorRate,
+    scaleFactor,
+    resourceMetaVersion: envelope?.version ?? RESOURCE_META_SCHEMA_VERSION,
   };
 
   assertFiniteSnapshot(snapshot);

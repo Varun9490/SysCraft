@@ -6,15 +6,21 @@ import { FlaskConical, RotateCcw } from '@/components/ui/icons';
 import type { Topic, TopicParam } from '@/data/topics';
 import { clampExperimentParams, TOPIC_EXPERIMENTS, type TopicExperiment } from '@/data/topicExperiments';
 import {
+  compareFanout,
+  formatFanoutCount,
   nodeColor,
   simulateCacheLab,
   simulateCdn,
   simulateConsistentHashing,
+  simulateFanout,
   simulateLoadBalancing,
   simulateRateLimit,
   simulateSharding,
+  type FanoutComparison,
+  type FanoutStrategy,
   type LBAlgorithm,
 } from './simCore';
+import { useMotionPreferences } from '@/components/ui/interactive/useMotionPreferences';
 import { PREDICTION_SPECS, type TopicSimKind } from './predictionSpec';
 import { PredictionGate } from './PredictionGate';
 
@@ -25,6 +31,19 @@ const str = (s: ParamState, id: string) => String(s[id] ?? '');
 
 function defaultsFor(topic: Topic): ParamState {
   return Object.fromEntries(topic.params.map((p) => [p.id, p.default]));
+}
+
+function fanoutParamsFor(state: ParamState) {
+  return {
+    strategy: str(state, 'strategy') as FanoutStrategy,
+    authors: num(state, 'authors'),
+    followers: num(state, 'followers'),
+    postsPerAuthorPerDay: num(state, 'postsPerAuthorPerDay'),
+    readsPerUserPerDay: num(state, 'readsPerUserPerDay'),
+    celebrityShare: num(state, 'celebrityShare'),
+    celebrityMultiplier: num(state, 'celebrityMultiplier'),
+    hybridThreshold: num(state, 'hybridThreshold'),
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -345,6 +364,81 @@ function CdnView({ result, edges }: { result: ReturnType<typeof simulateCdn>; ed
   );
 }
 
+const FANOUT_COLORS: Record<FanoutStrategy, string> = {
+  write: 'rgb(var(--accent))',
+  read: 'rgb(var(--info))',
+  hybrid: 'rgb(var(--success))',
+};
+
+function FanoutView({ comparison, strategy }: { comparison: FanoutComparison; strategy: FanoutStrategy }) {
+  const { reducedMotion } = useMotionPreferences();
+  const transition = reducedMotion ? undefined : 'width 220ms ease-out, background-color 220ms ease-out';
+  const order: FanoutStrategy[] = ['write', 'read', 'hybrid'];
+  const maxWrites = Math.max(1, ...order.map((s) => comparison.byStrategy[s].writesPerPost));
+  const maxFanIn = Math.max(1, ...order.map((s) => comparison.byStrategy[s].readFanIn));
+  const maxLatency = Math.max(1, ...order.map((s) => comparison.byStrategy[s].readLatencyMs));
+  const logWidth = (value: number, max: number) =>
+    `${Math.max(3, Math.min(100, (Math.log10(1 + value) / Math.log10(1 + max)) * 100))}%`;
+  const linearWidth = (value: number, max: number) => `${Math.max(3, Math.min(100, (value / max) * 100))}%`;
+
+  const row = (
+    id: FanoutStrategy,
+    label: string,
+    value: number,
+    max: number,
+    width: (v: number, m: number) => string,
+    suffix: string,
+  ) => {
+    const active = id === strategy;
+    return (
+      <div
+        key={id}
+        className={`flex items-center gap-3 rounded-lg px-2 py-1.5 ${active ? 'bg-brass/10' : ''}`}
+      >
+        <span className={`w-16 shrink-0 text-[11px] font-semibold ${active ? 'text-brass' : 'text-content-tertiary'}`}>
+          {label}
+        </span>
+        <div className="h-4 flex-1 overflow-hidden rounded-full border border-line bg-app/60">
+          <div
+            className="h-full rounded-full"
+            style={{ width: width(value, max), background: FANOUT_COLORS[id], transition }}
+          />
+        </div>
+        <span className="w-20 shrink-0 text-right text-[11px] tabular-nums text-content-secondary">
+          {formatFanoutCount(value)}{suffix}
+        </span>
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className="flex h-full flex-col justify-center gap-4"
+      role="img"
+      aria-label="Comparison of write, read, and hybrid fan-out strategies"
+    >
+      <p className="text-[11px] uppercase tracking-[0.14em] text-content-tertiary">Same workload · three strategies</p>
+      <div className="space-y-1">
+        <p className="text-[10px] uppercase tracking-[0.12em] text-content-tertiary">Inbox writes per post</p>
+        {order.map((id) => row(id, id === 'write' ? 'Write' : id === 'read' ? 'Read' : 'Hybrid', comparison.byStrategy[id].writesPerPost, maxWrites, logWidth, '×'))}
+      </div>
+      <div className="space-y-1">
+        <p className="text-[10px] uppercase tracking-[0.12em] text-content-tertiary">Sources merged per read</p>
+        {order.map((id) => row(id, id === 'write' ? 'Write' : id === 'read' ? 'Read' : 'Hybrid', comparison.byStrategy[id].readFanIn, maxFanIn, logWidth, ''))}
+      </div>
+      <div className="space-y-1">
+        <p className="text-[10px] uppercase tracking-[0.12em] text-content-tertiary">Read latency</p>
+        {order.map((id) => row(id, id === 'write' ? 'Write' : id === 'read' ? 'Read' : 'Hybrid', comparison.byStrategy[id].readLatencyMs, maxLatency, linearWidth, 'ms'))}
+      </div>
+      <p className="rounded-lg border border-line bg-app/40 px-3 py-2 text-[11px] leading-relaxed text-content-tertiary">
+        Celebrities are {formatFanoutCount(comparison.hybrid.celebrityPostsShare * 100)}% of authors but{' '}
+        {formatFanoutCount(comparison.hybrid.celebrityFollowerShare * 100)}% of follow edges. Hybrid reads merge{' '}
+        {formatFanoutCount(comparison.hybrid.celebrityFolloweesPerReader)} celebrity sources per reader.
+      </p>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Main                                                                */
 /* ------------------------------------------------------------------ */
@@ -353,15 +447,16 @@ export function TopicSimulator({ topic }: { topic: Topic }) {
   const experiments = TOPIC_EXPERIMENTS[topic.slug] ?? [];
   const spec = topic.kind ? PREDICTION_SPECS[topic.kind as keyof typeof PREDICTION_SPECS] : null;
   const simKind = (topic.kind ?? null) as TopicSimKind | null;
-  // Caching topics run the predict-first gate by default; the four caching
-  // scenarios are the guided lab of this surface.
-  const [scenarioMode, setScenarioMode] = useState<boolean>(topic.kind === 'cache');
+  // Caching and fan-out topics run the predict-first gate by default; their
+  // guided scenarios hide the trace until the prediction is committed.
+  const guidedByDefault = topic.kind === 'cache' || topic.kind === 'fanout';
+  const [scenarioMode, setScenarioMode] = useState<boolean>(guidedByDefault);
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(
-    topic.kind === 'cache' && experiments[0] ? experiments[0].id : null,
+    guidedByDefault && experiments[0] ? experiments[0].id : null,
   );
   const [armedExperimentId, setArmedExperimentId] = useState<string | null>(null);
   const [state, setState] = useState<ParamState>(() =>
-    topic.kind === 'cache' && experiments[0]
+    guidedByDefault && experiments[0]
       ? ({
           ...defaultsFor(topic),
           ...clampExperimentParams(topic, experiments[0].params),
@@ -394,10 +489,15 @@ export function TopicSimulator({ topic }: { topic: Topic }) {
 
   const reset = () => {
     setState(defaultsFor(topic));
-    setScenarioMode(topic.kind === 'cache');
-    setActiveScenarioId(topic.kind === 'cache' && experiments[0] ? experiments[0].id : null);
+    setScenarioMode(guidedByDefault);
+    setActiveScenarioId(guidedByDefault && experiments[0] ? experiments[0].id : null);
     setArmedExperimentId(null);
   };
+
+  const fanoutComparison = useMemo(
+    () => (topic.kind === 'fanout' ? compareFanout(fanoutParamsFor(state)) : null),
+    [topic.kind, state],
+  );
 
   const sim = useMemo(() => {
     if (!topic.kind) return null;
@@ -417,8 +517,15 @@ export function TopicSimulator({ topic }: { topic: Topic }) {
         return { kind: topic.kind, data: simulateSharding(num(state, 'shards'), num(state, 'keys'), str(state, 'strategy') as 'hash' | 'range', num(state, 'skew')) };
       case 'cdn':
         return { kind: topic.kind, data: simulateCdn(num(state, 'edges'), num(state, 'hitRatio') / 100, num(state, 'originLatency'), num(state, 'edgeLatency')) };
+      case 'fanout':
+        return {
+          kind: topic.kind,
+          data: fanoutComparison
+            ? fanoutComparison.byStrategy[str(state, 'strategy') as FanoutStrategy]
+            : simulateFanout(fanoutParamsFor(state)),
+        };
     }
-  }, [topic.kind, state]);
+  }, [topic.kind, state, fanoutComparison]);
 
   const activeScenario = scenarioMode && activeScenarioId ? experiments.find((e) => e.id === activeScenarioId) ?? null : null;
   const armedExperiment = armedExperimentId ? experiments.find((e) => e.id === armedExperimentId) ?? null : null;
@@ -477,6 +584,22 @@ export function TopicSimulator({ topic }: { topic: Topic }) {
           { label: 'Origin miss latency', value: `${Math.round(d.origin)}ms` },
         ];
       }
+      case 'fanout': {
+        const d = sim.data;
+        return [
+          {
+            label: 'Inbox writes / post',
+            value: `${formatFanoutCount(d.writesPerPost)}×`,
+            tone: d.writesPerPost > 10_000 ? ('warn' as const) : ('good' as const),
+          },
+          { label: 'Sources merged / read', value: formatFanoutCount(d.readFanIn) },
+          {
+            label: 'Read latency',
+            value: `${Math.round(d.readLatencyMs)}ms`,
+            tone: d.readLatencyMs > 200 ? ('warn' as const) : ('good' as const),
+          },
+        ];
+      }
     }
   }, [sim]);
 
@@ -492,6 +615,9 @@ export function TopicSimulator({ topic }: { topic: Topic }) {
       {sim.kind === 'rate-limit' && <RateLimitView result={sim.data} />}
       {sim.kind === 'sharding' && <ShardView result={sim.data} />}
       {sim.kind === 'cdn' && <CdnView result={sim.data} edges={num(state, 'edges')} />}
+      {sim.kind === 'fanout' && fanoutComparison && (
+        <FanoutView comparison={fanoutComparison} strategy={str(state, 'strategy') as FanoutStrategy} />
+      )}
     </>
   );
 
@@ -500,7 +626,7 @@ export function TopicSimulator({ topic }: { topic: Topic }) {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-[11px] uppercase tracking-[0.18em] text-content-tertiary">Live sandbox</p>
         <div className="flex items-center gap-2">
-          {topic.kind === 'cache' && (
+          {guidedByDefault && (
             <div className="flex overflow-hidden rounded-lg border border-line">
               <button
                 type="button"
@@ -532,7 +658,7 @@ export function TopicSimulator({ topic }: { topic: Topic }) {
         </div>
       </div>
 
-      {scenarioMode && topic.kind === 'cache' && (
+      {scenarioMode && guidedByDefault && (
         <div className="mb-4 flex flex-wrap gap-1.5">
           {experiments.map((experiment) => {
             const letterLabel = experiment.title.split(' ').slice(0, 2).join(' ');
@@ -572,8 +698,9 @@ export function TopicSimulator({ topic }: { topic: Topic }) {
       )}
 
       {/* Scenario mode hides the trace until the prediction is committed —
-          the point of the gate is that you estimate before seeing. */}
-      {(!gateOpen || sim.kind !== 'cache' || !activeScenario) && (
+          the point of the gate is that you estimate before seeing. Applies to
+          both caching and fan-out scenarios. */}
+      {(!gateOpen || (sim.kind !== 'cache' && sim.kind !== 'fanout') || !activeScenario) && (
         <div className="grid gap-6 lg:grid-cols-5">
           <div className="flex min-h-[300px] items-center justify-center rounded-xl border border-line bg-app-raised/30 p-3 lg:col-span-3">
             {visual}
@@ -605,7 +732,7 @@ export function TopicSimulator({ topic }: { topic: Topic }) {
         </div>
       )}
 
-      {experiments.length > 0 && !(scenarioMode && topic.kind === 'cache') && (
+      {experiments.length > 0 && !(scenarioMode && guidedByDefault) && (
         <div className="mt-6 border-t border-line/70 pt-5">
           <p className="flex items-center gap-2 text-[11px] uppercase tracking-[0.16em] text-content-tertiary">
             <FlaskConical size={13} className="text-brass" /> Guided experiments

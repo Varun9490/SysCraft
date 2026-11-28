@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useReactFlow } from "@xyflow/react";
 import dagre from "dagre";
 import { AnimatePresence, motion } from "framer-motion";
@@ -8,6 +8,7 @@ import {
   Box,
   Check,
   Eraser,
+  FileJson,
   FileText,
   Flame,
   FlaskConical,
@@ -23,6 +24,8 @@ import {
   SlidersHorizontal,
   Trash2,
   Undo2,
+  Upload,
+  Wallet,
   AlertTriangle,
   Wrench,
   X,
@@ -32,9 +35,17 @@ import { computeRunPreflight } from "@/engine/designDoctor";
 import { SEED_RESOURCES } from "@/data/seedResources";
 import { CLOUD_REGIONS } from "@/data/regionLatency";
 import type { ChaosKind } from "@/types/simulation";
-import { useCanvasStore } from "@/store/useCanvasStore";
+import { useCanvasStore, type CanvasFlowEdge, type CanvasFlowNode } from "@/store/useCanvasStore";
 import { useCanvasPrefsStore } from "@/store/useCanvasPrefsStore";
 import { useSimStore } from "@/store/useSimStore";
+import {
+  buildSceneFileJson,
+  encodeSceneShare,
+  MAX_SCENE_FILE_BYTES,
+  parseSceneFileJson,
+  type PersistedCanvasState,
+} from "@/store/canvasPersistence";
+import { FinOpsHud } from "@/components/telemetry/FinOpsHud";
 import { CanvasPreferences } from "./CanvasPreferences";
 
 /**
@@ -219,6 +230,9 @@ export function FloatingToolbar() {
   const [chaosOpen, setChaosOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [clearArmed, setClearArmed] = useState(false);
+  const [finOpsOpen, setFinOpsOpen] = useState(false);
+  const [sceneNotice, setSceneNotice] = useState<string | null>(null);
+  const sceneFileRef = useRef<HTMLInputElement>(null);
 
   const semanticZoomLevel = useCanvasStore((s) => s.semanticZoomLevel);
   const nodeCount = useCanvasStore((s) => s.nodes.length);
@@ -261,7 +275,6 @@ export function FloatingToolbar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [topologySignature]);
   const [k8sNotice, setK8sNotice] = useState<string | null>(null);
-  const [shareNotice, setShareNotice] = useState<string | null>(null);
   const [chaosNotice, setChaosNotice] = useState<string | null>(null);
   const [chaosPrompt, setChaosPrompt] = useState(false);
 
@@ -297,25 +310,90 @@ export function FloatingToolbar() {
     useCanvasStore.getState().deleteSelection();
   }, []);
 
-  const shareCanvas = useCallback(() => {
-    const payload = useCanvasStore.getState().serializeScene();
-    if (!payload || payload.length === 0) return;
-    const url = `${window.location.origin}/s#${payload}`;
-    const kb = (url.length / 1024).toFixed(1);
-    const announce = (message: string) => {
-      setShareNotice(message);
-      setToolsOpen(false);
-      window.setTimeout(() => setShareNotice(null), 4200);
+  const sceneState = useCallback((): PersistedCanvasState => {
+    const state = useCanvasStore.getState();
+    return {
+      nodes: state.nodes,
+      edges: state.edges,
+      sceneName: state.sceneName,
+      edgeStyle: state.edgeStyle,
+      semanticZoomLevel: state.semanticZoomLevel,
     };
+  }, []);
+
+  const announceScene = useCallback((message: string) => {
+    setSceneNotice(message);
+    setToolsOpen(false);
+    window.setTimeout(() => setSceneNotice(null), 5200);
+  }, []);
+
+  const shareCanvas = useCallback(() => {
+    const result = encodeSceneShare(sceneState());
+    if (!result.ok || !result.encoded) {
+      announceScene(result.reason ?? "This scene could not be shared.");
+      return;
+    }
+    const url = `${window.location.origin}/s#${result.encoded}`;
+    const kb = (url.length / 1024).toFixed(1);
+    const customNote = result.envelope && result.envelope.customResourceIds.length > 0
+      ? " Custom primitives are id-only — definitions are not in the link."
+      : "";
+    const announce = (message: string) => announceScene(`${message}${customNote}`);
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(url).then(
-        () => announce(`Share link copied (${kb} KB) — opens read-only on the /s share viewer.`),
+        () => announce(`Share link copied (${kb} KB) — opens read-only on the /s viewer.`),
         () => announce(`Share link is ${kb} KB — clipboard was blocked, try again from a focused tab.`),
       );
     } else {
       announce(`Share link is ${kb} KB — clipboard unavailable in this browser.`);
     }
-  }, []);
+  }, [announceScene, sceneState]);
+
+  const exportSceneJson = useCallback(() => {
+    try {
+      const state = useCanvasStore.getState();
+      const json = buildSceneFileJson(sceneState());
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      const safeName = state.sceneName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "scene";
+      anchor.download = `syscraft-${safeName}.syscraft.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      announceScene(`Exported “${state.sceneName}” with its scene name and full topology.`);
+    } catch {
+      announceScene("JSON export was blocked by this browser.");
+    }
+  }, [announceScene, sceneState]);
+
+  const importSceneJson = useCallback(
+    async (file: File | null) => {
+      if (!file) return;
+      if (file.size > MAX_SCENE_FILE_BYTES) {
+        announceScene("That file is larger than 2 MB. Choose a smaller scene JSON file.");
+        return;
+      }
+      try {
+        const result = parseSceneFileJson(await file.text());
+        if (!result.ok || !result.scene) {
+          announceScene(result.reason ?? "That file is not a valid SysCraft scene — nothing was changed.");
+          return;
+        }
+        const store = useCanvasStore.getState();
+        store.replaceTopology(
+          result.scene.nodes as CanvasFlowNode[],
+          result.scene.edges as CanvasFlowEdge[],
+        );
+        store.setSceneName(result.name ?? "Untitled system");
+        const preview = result.warnings.length > 0 ? ` · ${result.warnings[0]}` : "";
+        announceScene(`Imported “${result.name}” — ${result.scene.nodes.length} nodes, ${result.scene.edges.length} edges.${preview}`);
+      } catch {
+        announceScene("That file could not be read — nothing was changed.");
+      }
+    },
+    [announceScene],
+  );
 
   const expandSelectedToK8s = useCallback(() => {
     const state = useCanvasStore.getState();
@@ -635,6 +713,17 @@ export function FloatingToolbar() {
           <span className="hidden lg:inline">{clearArmed ? "Sure?" : "Clear"}</span>
         </motion.button>
 
+        {/* SaaS FinOps HUD — collapsible, mounted only while open. */}
+        <DockIcon
+          onClick={() => setFinOpsOpen((open) => !open)}
+          title="FinOps HUD — live burn, per-million, egress, token economics, three-axis gauge"
+          ariaLabel="Toggle FinOps HUD"
+          label="FinOps"
+          active={finOpsOpen}
+        >
+          <Wallet size={15} />
+        </DockIcon>
+
         {/* Tools flyout */}
         <div className="relative">
           <motion.button
@@ -684,7 +773,17 @@ export function FloatingToolbar() {
                 />
                 <ToolFlyoutRow Icon={ListChecks} label="Outline mode" hint="Screen-reader editor [o]" onClick={toggleOutline} active={outlineBadgeActive} />
                 <ToolFlyoutRow Icon={HelpCircle} label="Design Doctor" hint="14 architecture rules [d]" onClick={toggleDoctor} active={doctorBadgeActive} />
-                <ToolFlyoutRow Icon={Share} label="Share" hint="Read-only /s link" onClick={shareCanvas} />
+                <ToolFlyoutRow Icon={FileJson} label="Export scene JSON" hint="Exact topology + scene name" onClick={exportSceneJson} />
+                <ToolFlyoutRow
+                  Icon={Upload}
+                  label="Import scene JSON"
+                  hint="Replace canvas · 2 MB max · undoable"
+                  onClick={() => {
+                    setToolsOpen(false);
+                    sceneFileRef.current?.click();
+                  }}
+                />
+                <ToolFlyoutRow Icon={Share} label="Share" hint="Bounded /s link · JSON fallback" onClick={shareCanvas} />
               </motion.div>
             )}
           </AnimatePresence>
@@ -810,11 +909,40 @@ export function FloatingToolbar() {
         </div>
       </div>
 
+      {/* Hidden file input for bounded individual scene JSON import. */}
+      <input
+        ref={sceneFileRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        aria-label="Import scene JSON file"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0] ?? null;
+          event.currentTarget.value = "";
+          void importSceneJson(file);
+        }}
+      />
+
+      {/* Collapsible FinOps surface: mounted only while open. */}
+      <AnimatePresence initial={false}>
+        {finOpsOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.2 }}
+            className="pointer-events-auto w-full max-w-3xl"
+          >
+            <FinOpsHud onClose={() => setFinOpsOpen(false)} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* ── Notices ──────────────────────────────────────────────────────── */}
       <AnimatePresence>
-        {(shareNotice ?? k8sNotice ?? chaosNotice) && (
+        {(sceneNotice ?? k8sNotice ?? chaosNotice) && (
           <motion.p
-            key={shareNotice ?? k8sNotice ?? chaosNotice}
+            key={sceneNotice ?? k8sNotice ?? chaosNotice}
             role="status"
             initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
@@ -822,7 +950,7 @@ export function FloatingToolbar() {
             transition={{ duration: 0.22 }}
             className="pointer-events-auto max-w-xl rounded-lg border border-zinc-700 bg-zinc-900/95 px-3 py-1.5 text-center text-[11.5px] text-zinc-200 shadow-xl"
           >
-            {shareNotice ?? k8sNotice ?? chaosNotice}
+            {sceneNotice ?? k8sNotice ?? chaosNotice}
           </motion.p>
         )}
       </AnimatePresence>

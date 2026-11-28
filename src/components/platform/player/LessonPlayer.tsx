@@ -1,13 +1,24 @@
 'use client';
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, ArrowRight, ChevronDown, Clock, GraduationCap, Layers } from "@/components/ui/icons";
 import { EASE } from "@/components/ui/motion";
 import { TopicVisual } from "@/components/platform/visuals/registry";
+import { MasteryDepthDial } from "@/components/learning/MasteryDepthDial";
+import { LessonExplorerSlot } from "@/components/learning/LessonExplorerSlot";
+import { getExplorerSlot } from "@/components/learning/lessonExplorerSlots";
 import { useLearnerPlatformStore } from "@/store/useLearnerPlatformStore";
-import type { LearningMode, Lesson, LessonStep } from "@/learning/platform/types";
+import {
+  MASTERY_DEPTH_META,
+  type LearningMode,
+  type Lesson,
+  type LessonStep,
+  type MasteryDepth,
+} from "@/learning/platform/types";
+import { getLessonMasteryContent } from "@/learning/mastery/masteryContent";
+import { useMasteryDepth, useMasteryScrollAnchor } from "@/learning/mastery/useMasteryDepth";
 import { SecurityAndNotes } from "./SecurityAndNotes";
 import { useScrollySteps } from "./useScrollySteps";
 import { ModeSwitch } from "./ModeSwitch";
@@ -146,8 +157,59 @@ function StepLayers({
   );
 }
 
+/** Tier-specific material rendered below the untouched Story/Engineer layers. */
+function StepDepthPanel({
+  lesson,
+  stepIndex,
+  depth,
+}: {
+  lesson: Lesson;
+  stepIndex: number;
+  depth: MasteryDepth;
+}) {
+  const mastery = useMemo(
+    () => getLessonMasteryContent(lesson, depth, stepIndex),
+    [lesson, depth, stepIndex],
+  );
+
+  return (
+    <section
+      className="mt-5 rounded-2xl border border-brass/25 bg-brass/[0.04] p-5"
+      aria-label={`${MASTERY_DEPTH_META[depth].label} depth`}
+    >
+      <div className="flex flex-wrap items-baseline gap-2">
+        <h3 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brass">
+          {MASTERY_DEPTH_META[depth].label} depth
+        </h3>
+        <span className="text-[11.5px] text-content-tertiary">{MASTERY_DEPTH_META[depth].hint}</span>
+      </div>
+      <p className="mt-2 text-[14px] leading-relaxed text-content-secondary">{mastery.lede}</p>
+      <div className="mt-4 space-y-4">
+        {mastery.sections.map((item) => (
+          <div key={item.id}>
+            <h4 className="text-[12px] font-semibold text-content">{item.title}</h4>
+            <p className="mt-1 whitespace-pre-wrap text-[13px] leading-[1.75] text-content-secondary">
+              {item.body}
+            </p>
+            <p className="mt-1 text-[10.5px] uppercase tracking-[0.08em] text-content-tertiary">
+              Source · {item.source}
+            </p>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function LessonStepExplorer({ lessonId, stepIndex }: { lessonId: string; stepIndex: number }) {
+  const slot = getExplorerSlot(lessonId, stepIndex);
+  return slot ? <LessonExplorerSlot slot={slot} /> : null;
+}
+
 export function LessonPlayer({ lesson }: { lesson: Lesson }) {
   const { activeStep, sectionRefs, goToStep, holdStep, stepVersion } = useScrollySteps(lesson.steps.length);
+  const { depth, setDepth } = useMasteryDepth();
+  useMasteryScrollAnchor(depth);
 
   const hydrate = useLearnerPlatformStore((s) => s.hydrate);
   const hydrated = useLearnerPlatformStore((s) => s.hydrated);
@@ -279,6 +341,16 @@ export function LessonPlayer({ lesson }: { lesson: Lesson }) {
             }}
           />
         </div>
+        <div className="ml-3 w-max border-l border-line pl-3">
+          <MasteryDepthDial
+            id={`lesson-${lesson.id}`}
+            depth={depth}
+            onChange={(nextDepth) => {
+              holdStep();
+              setDepth(nextDepth);
+            }}
+          />
+        </div>
       </div>
 
       <div className="mt-10 grid grid-cols-12 gap-6 lg:gap-10">
@@ -383,6 +455,8 @@ export function LessonPlayer({ lesson }: { lesson: Lesson }) {
                   mode={mode}
                   idPrefix={`${lesson.id}-${entry.id}`}
                 />
+                <StepDepthPanel lesson={lesson} stepIndex={index} depth={depth} />
+                <LessonStepExplorer lessonId={lesson.id} stepIndex={index} />
               </motion.div>
             </section>
           ))}

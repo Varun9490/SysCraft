@@ -124,8 +124,12 @@ const SELECTORS = {
     'section[aria-label="Bookmarks"]',
   ].join(", "),
   dockSearch: [
+    // Phase 1 renamed the dock launcher to reflect the global Cmd+K palette,
+    // which now also registers canvas actions. Keep the legacy label as a
+    // fallback so a partial rollout still passes.
+    { role: "button", name: /Search the site and run canvas actions/i },
     { role: "button", name: /Search lessons, labs, and tools/i },
-    { role: "textbox", name: /Search lessons, labs, and tools/i },
+    { role: "textbox", name: /Search (the site|lessons)/i },
   ],
   dockNotes: [
     { role: "button", name: /Scratchpad notes/i },
@@ -833,21 +837,79 @@ try {
 
   await check("landing", "spike, kill-node, and attack controls update aria-pressed and telemetry", true, async () => {
     await landingPage.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    const hero = '[data-hero-canvas-state="ready"]';
+    await landingPage.locator(hero).waitFor({ state: "visible", timeout: INTERACTION_TIMEOUT });
+
+    // Phase 1 replaced the old node-copy assertions with a deterministic SLO
+    // telemetry model (p50/p99/error/RPS) plus aria-live fault announcements.
+    // Read the structured cards instead of matching pre-redesign copy.
+    const readCards = () =>
+      landingPage.locator(`${hero} [data-within-slo]`).evaluateAll((nodes) =>
+        nodes.map((root) => ({
+          label: root.querySelector("span")?.textContent?.trim() ?? "",
+          number: Number(
+            (root.querySelectorAll("span")[1]?.textContent ?? "").replace(/[^0-9.-]/g, ""),
+          ),
+          withinSlo: root.getAttribute("data-within-slo"),
+        })),
+      );
+    const card = (cards, label) => {
+      const found = cards.find((entry) => entry.label === label);
+      assert.ok(found, `hero telemetry card "${label}" missing`);
+      return found;
+    };
+    const waitForErrorAbove = (threshold) =>
+      landingPage.waitForFunction(
+        (min) => {
+          const roots = Array.from(
+            document.querySelectorAll('[data-hero-canvas-state="ready"] [data-within-slo]'),
+          );
+          const errorCard = roots.find(
+            (root) => root.querySelector("span")?.textContent?.trim() === "error %",
+          );
+          if (!errorCard) return false;
+          const value = Number(
+            (errorCard.querySelectorAll("span")[1]?.textContent ?? "").replace(/[^0-9.-]/g, ""),
+          );
+          return value > min;
+        },
+        threshold,
+        { timeout: 8000 },
+      );
+    const announcements = () =>
+      landingPage.locator(`${hero} [aria-live="polite"]`).allInnerTexts();
+
+    const baseline = await readCards();
+    assert.equal(baseline.length, 4, "expected four hero telemetry cards");
+    const baselineP50 = card(baseline, "p50 latency").number;
+    const baselineP99 = card(baseline, "p99 latency").number;
+
     const spike = landingPage.getByRole(SELECTORS.heroSpike.role, { name: SELECTORS.heroSpike.name });
     await spike.waitFor({ state: "visible", timeout: INTERACTION_TIMEOUT });
     await spike.click();
     assert.equal(await spike.getAttribute("aria-pressed"), "true", "spike did not toggle");
-    await landingPage.getByText(/360 req\/s/).first().waitFor({ timeout: 6000 });
+    await waitForErrorAbove(1);
+    const afterSpike = await readCards();
+    assert.ok(card(afterSpike, "p50 latency").number > baselineP50, "spike did not degrade p50");
+    assert.ok(card(afterSpike, "p99 latency").number > baselineP99, "spike did not degrade p99");
+    assert.equal(card(afterSpike, "error %").withinSlo, "false", "spike did not breach the error SLO");
+    assert.ok((await announcements()).join(" | ").includes("Spike traffic 3× started"), "spike was not announced");
 
     const kill = landingPage.getByRole(SELECTORS.heroKill.role, { name: SELECTORS.heroKill.name });
     await kill.click();
     assert.equal(await kill.getAttribute("aria-pressed"), "true", "kill node did not toggle");
-    await landingPage.getByText(/API · B down|carrying all/).first().waitFor({ timeout: 6000 });
+    await waitForErrorAbove(1);
+    await landingPage
+      .locator(`${hero} svg[role="img"][aria-label*="API B is offline"]`)
+      .waitFor({ state: "attached", timeout: 8000 });
+    assert.ok((await announcements()).join(" | ").includes("Kill an API node started"), "kill was not announced");
 
     const attack = landingPage.getByRole(SELECTORS.heroAttack.role, { name: SELECTORS.heroAttack.name });
     await attack.click();
     assert.equal(await attack.getAttribute("aria-pressed"), "true", "attack did not toggle");
-    await landingPage.getByText(/blocked at the edge|\d+ blocked/).first().waitFor({ timeout: 6000 });
+    await waitForErrorAbove(5);
+    await landingPage.getByText(/flood reaching API/i).first().waitFor({ timeout: 8000 });
+    assert.ok((await announcements()).join(" | ").includes("Simulate attack started"), "attack was not announced");
   });
 
   await check("landing", "track showcase has exactly 7 track cards", true, async () => {

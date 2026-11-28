@@ -7,6 +7,17 @@
  * input (seeded PRNG).
  */
 
+// Fan-out kernels live in their own pure module so the learning explorers can
+// import the same deterministic math without pulling in the rest of the lab.
+export {
+  compareFanout,
+  computeFanoutFor,
+  formatFanoutCount,
+  normalizeFanoutParams,
+  simulateFanout,
+} from "./fanoutModel";
+export type { FanoutComparison, FanoutParams, FanoutResult, FanoutStrategy } from "./fanoutModel";
+
 export function mulberry32(seed: number) {
   let a = seed >>> 0;
   return function next() {

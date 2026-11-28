@@ -1564,7 +1564,12 @@ try {
       const node = mapPage.locator('button[aria-pressed]:has-text("Distributed Systems")').first();
       assert.ok((await node.count()) > 0, "distributed track node not found");
       await node.click();
-      const aside = mapPage.locator("aside[aria-live='polite']");
+      // Phase 1 added the skill-triage card as a second aria-live <aside>.
+      // Scope to the map selection panel so the check stays strict-mode safe.
+      const aside = mapPage
+        .locator("aside[aria-live='polite']")
+        .filter({ hasText: /SELECTED TRACK/i })
+        .first();
       await aside.waitFor({ state: "visible", timeout: INTERACTION_TIMEOUT });
       const asideText = (await aside.innerText()).replace(/\s+/g, " ");
       assert.match(asideText, /Distributed Systems and Storage Internals/, "selection did not update aside");

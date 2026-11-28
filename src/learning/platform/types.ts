@@ -1,6 +1,38 @@
 import type { FsrsCardMemory } from "@/engine/fsrsScheduler";
 
 export type LearningMode = "story" | "engineer" | "both";
+
+/**
+ * Persistent mastery axis. It is deliberately orthogonal to LearningMode:
+ * mode controls the Story/Engineer register of a page, depth controls how far
+ * into the same material the reader goes. Changing one never rewrites the other.
+ */
+export type MasteryDepth = "noob" | "builder" | "senior" | "pro";
+
+export const MASTERY_DEPTHS: readonly MasteryDepth[] = ["noob", "builder", "senior", "pro"];
+export const DEFAULT_MASTERY_DEPTH: MasteryDepth = "builder";
+
+export const MASTERY_DEPTH_META: Record<
+  MasteryDepth,
+  { label: string; hint: string }
+> = {
+  noob: { label: "Noob", hint: "Plain language and the one idea to remember" },
+  builder: { label: "Builder", hint: "Mechanics you can implement today" },
+  senior: { label: "Senior", hint: "Trade-offs, controls, and failure modes" },
+  pro: { label: "Pro", hint: "Internals, failure physics, and the math" },
+};
+
+export function isMasteryDepth(value: unknown): value is MasteryDepth {
+  return value === "noob" || value === "builder" || value === "senior" || value === "pro";
+}
+
+/** Missing or corrupt depth preferences degrade to the default, never to a crash. */
+export function getMasteryDepth(
+  prefs: Pick<LearnerPrefs, "depth"> | null | undefined,
+): MasteryDepth {
+  return prefs && isMasteryDepth(prefs.depth) ? prefs.depth : DEFAULT_MASTERY_DEPTH;
+}
+
 export type ThemePref = "dark" | "light" | "system";
 export type BreakMinutes = 0 | 15 | 25 | 45;
 export type VisualId =
@@ -96,6 +128,12 @@ export interface LearnerPrefs {
   ambient: boolean;
   cursor: boolean;
   breakMinutes: BreakMinutes;
+  /**
+   * Optional so every pre-v2 learner snapshot stays structurally valid. The
+   * effective value always comes from getMasteryDepth(); it is only written
+   * once the learner actually moves the dial.
+   */
+  depth?: MasteryDepth;
 }
 
 export interface MasteryRecord {
@@ -182,6 +220,10 @@ function isStringRecord(value: unknown): value is Record<string, string> {
 
 function isLearnerPrefs(value: unknown): value is LearnerPrefs {
   if (!isRecord(value)) return false;
+  // `depth` is intentionally not part of this structural guard: an unknown
+  // depth must not invalidate the rest of a learner's saved progress. The
+  // storage sanitizer drops invalid values and getMasteryDepth supplies the
+  // default at every read boundary.
   return (
     (value.mode === "story" || value.mode === "engineer" || value.mode === "both") &&
     (value.theme === "dark" || value.theme === "light" || value.theme === "system") &&

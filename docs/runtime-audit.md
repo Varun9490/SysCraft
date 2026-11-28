@@ -1,7 +1,7 @@
 # SysCraft — Step 1 live runtime UI/UX audit
 
-- Generated (UTC): 2026-11-28T06:39:20.351Z
-- BASE_URL: `https://sys-craft.vercel.app`
+- Generated (UTC): 2026-11-28T12:11:13.233Z
+- BASE_URL: `http://127.0.0.1:4173`
 - Browser: Playwright Chromium 156.0.8078.4, headless, isolated context per scenario
 - Evidence screenshots: `C:\Users\varun\AppData\Local\Temp\runtime-audit-shots`
 - Scope: command palette, theme, custom cursor, ambient background, readers (including meaningful-read eligibility and arrow-key visual replay), lazy-loaded bespoke visuals, blogs index, landing closing CTA and bento alignment, labs excerpts, knowledge map, tools, break reminder, quiz, export/import, responsive layout, browser errors. Canvas runtime is owned by another agent and is not duplicated here.
@@ -29,7 +29,7 @@
 | PAL-01 | Ctrl+K opens the palette on every audited route and Escape closes it | /, /paths, /blogs, /map, /tools, /quiz, /settings | PASS | routes=9; attempts=[1,1,1,1,1,1,1,1,1] |
 | PAL-02 | Fuzzy search covers tracks, lessons, blogs, labs, tools and notation as advertised | /paths, /tools | PASS | coverage=[{"group":"tracks","term":"foundations","expect":"foundations","matches":["System Design Foundations Path /paths/foundations","Single Server to Scale Foundations /paths/foundations/single-server","Networking and Protocols Foundations /paths/foundations/network; totalItems=10 |
 | PAL-03 | Arrow keys move selection, Enter navigates, Escape cancels without navigation | /paths | PASS | firstSelected=Map Concept map /map; downSelected=LLD: LRU and LFU Cache Case Studies /paths/case-studies/lld-lru-cache; upSelected=Map Concept map /map |
-| THM-01 | Light theme applies to all audited routes with >= 4.5:1 heading contrast | /paths, /paths/foundations/single-server, /blogs/database-melts-at-10k-rps, /map, /tools, /quiz, /settings | PASS | measurements=[{"route":"/paths","themeLight":true,"bodyBg":"rgb(246,242,234)","h1Contrast":14.85,"tertiaryContrast":4.12},{"route":"/paths/foundations/single-server","themeLight":true,"bodyBg":"rgb(246,242,234)","h1Contrast":14.85,"tertiaryContrast":4.12},{"route":"/blogs/; note=tertiary text below 4.5:1 on /paths (4.12:1), /paths/foundations/single-server (4.12:1), /blogs/database-melts-at-10k-rps (4.12:1), /map (4.12:1), /tools (4.12:1), /quiz (4.12:1), /settings (4.12:1); screenshot=C:\Users\varun\AppData\Local\Temp\runtime-audit-shots\theme-light-low-tertiary.png |
+| THM-01 | Light theme applies to all audited routes with >= 4.5:1 heading contrast | /paths, /paths/foundations/single-server, /blogs/database-melts-at-10k-rps, /map, /tools, /quiz, /settings | PASS | measurements=[{"route":"/paths","themeLight":true,"bodyBg":"rgb(246,242,234)","h1Contrast":14.85,"tertiaryContrast":5.18},{"route":"/paths/foundations/single-server","themeLight":true,"bodyBg":"rgb(246,242,234)","h1Contrast":14.85,"tertiaryContrast":5.18},{"route":"/blogs/ |
 | THM-02 | Settings theme toggle persists across reload and route changes | /settings, /paths | PASS | toggles=["dark→light→reload→/paths→dark→reload"] |
 | CUR-01 | Cursor renders with read/inspect/interactive context states | /paths/foundations/single-server, /blogs/database-melts-at-10k-rps | PASS | neutral=default; read=read; inspect=inspect |
 | CUR-02 | Cursor toggle persists and the native pointer returns when disabled | /settings, /paths | PASS | persisted=true |
@@ -42,7 +42,7 @@
 | BLG-01 | Search filters cards, read-time is shown, and read checkmarks sync with progress | /blogs | PASS | total=8; filtered=5; readBadges=1 |
 | BLG-03 | Opening a field note is not a meaningful read; reaching its final step is | /blogs/database-melts-at-10k-rps | PASS | steps=5; onOpen=false; onStep2=false |
 | VIS-01 | Tokenization, Kubernetes and LLD LRU lessons load their titled bespoke visuals | /paths/ai-engineering/tokenization, /paths/backend-cloud/kubernetes, /paths/case-studies/lld-lru-cache | PASS | observations=[{"route":"/paths/ai-engineering/tokenization","title":"tokenization","text":"tokenizationSTEP 1raw text · charactersthe cat'the cat' → 7 characters, but the model never sees characters"},{"route":"/paths/backend-cloud/kubernetes","title":"k8s reconcile","text |
-| LAND-01 | Closing CTA exists and its primary link navigates to /labs | /, /labs | PASS | href=/labs; landed=https://sys-craft.vercel.app/labs |
+| LAND-01 | Closing CTA exists and its primary link navigates to /labs | /, /labs | PASS | href=/labs; landed=http://127.0.0.1:4173/labs |
 | LAND-02 | Bento and closing grids align without overflow at 390 and 1440 | / | PASS | rows=[{"viewport":"390","overflowPx":0,"grids":{"bento":{"cols":1,"cells":3},"closing":{"cols":1,"cells":2}}},{"viewport":"1440","overflowPx":0,"grids":{"bento":{"cols":3,"cells":3},"closing":{"cols":12,"cells":2}}}] |
 | MAP-01 | Zoom, reset, pan, selection, prerequisites and navigation work together | /map | PASS | zoom=["100%","130%","115%","100%"]; panned=true; selected=Distributed Systems |
 | TOOL-01 | Calculators stay finite for zero, huge, negative and empty inputs | /tools | PASS | observations=[{"section":"capacity-title","input":"cap-dau","typed":"0","rows":["0.00","0.00","0.00","0.00"],"bad":[]},{"section":"capacity-title","input":"cap-dau","typed":"1e15","rows":["138888888.89","694444444.44","10512000000.00","8888888.89"],"bad":[]},{"section":"ca; note=empty input normalised to "0" by Number("") |
@@ -60,16 +60,16 @@
 
 | ID | Finding | Affected routes | Status | Evidence / detail |
 | --- | --- | --- | --- | --- |
-| THM-03 | Default dark theme renders without a stray theme-light class | /paths, /paths/foundations/single-server, /blogs/database-melts-at-10k-rps, /map, /tools, /quiz, /settings | PASS | rows=[{"route":"/paths","themeLight":false,"bodyBg":"rgb(12,11,9)","h1Contrast":16.41,"tertiaryContrast":4.24},{"route":"/paths/foundations/single-server","themeLight":false,"bodyBg":"rgb(12,11,9)","h1Contrast":16.41,"tertiaryContrast":4.24},{"route":"/blogs/databa |
+| THM-03 | Default dark theme renders without a stray theme-light class | /paths, /paths/foundations/single-server, /blogs/database-melts-at-10k-rps, /map, /tools, /quiz, /settings | PASS | rows=[{"route":"/paths","themeLight":false,"bodyBg":"rgb(12,11,9)","h1Contrast":16.41,"tertiaryContrast":5.32},{"route":"/paths/foundations/single-server","themeLight":false,"bodyBg":"rgb(12,11,9)","h1Contrast":16.41,"tertiaryContrast":5.32},{"route":"/blogs/databa |
 | AMB-02 | Ambient animation loop pauses while the document is hidden | /paths/foundations/single-server, /blogs/database-melts-at-10k-rps | PASS | supported=true; animatesWhileVisible=true; frozenWhileHidden=true |
 | AMB-03 | Ambient presence on reduced-motion devices is a static wash, not a canvas loop | /paths/foundations/single-server, /blogs/database-melts-at-10k-rps | PASS | observations=[{"route":"/paths/foundations/single-server","reducedMotion":true,"staticWash":true,"backgroundStable":true,"ambientCanvasCount":0},{"route":"/blogs/database-melts-at-10k-rps","reducedMotion":true,"staticWash":true,"backgroundStable":true,"ambientCanvasCount": |
-| RDR-02 | Sticky mode bar stays below the header and above page content after scrolling | /paths/foundations/single-server, /blogs/database-melts-at-10k-rps | PASS | rows=[{"route":"/paths/foundations/single-server","barTop":56,"headerBottom":57,"barZ":30,"headerZ":40,"scrollY":976},{"route":"/blogs/database-melts-at-10k-rps","barTop":56,"headerBottom":57,"barZ":30,"headerZ":40,"scrollY":1400}] |
+| RDR-02 | Sticky mode bar stays below the header and above page content after scrolling | /paths/foundations/single-server, /blogs/database-melts-at-10k-rps | PASS | rows=[{"route":"/paths/foundations/single-server","barTop":56,"headerBottom":57,"barZ":30,"headerZ":40,"scrollY":1162},{"route":"/blogs/database-melts-at-10k-rps","barTop":56,"headerBottom":57,"barZ":30,"headerZ":40,"scrollY":1400}] |
 | BLG-02 | Blogs index exposes tag/category filters | /blogs | PASS | filterControls=1; screenshot=C:\Users\varun\AppData\Local\Temp\runtime-audit-shots\blogs-no-tag-filters.png |
-| LAB-01 | Labs card excerpts contain no raw Markdown markers | /labs | PASS | checked=16; markers=0 |
+| LAB-01 | Labs card excerpts contain no raw Markdown markers | /labs | PASS | checked=32; markers=0 |
 | MAP-02 | Zoom controls clamp to 70%-180% | /map | PASS | minText=70%; maxText=180% |
 | TOOL-02 | Notation decoder returns results by symbol and by plain meaning | /tools | PASS | counts={"p99":2,"quorum":1,"zzzznotathing":0} |
 | RSP-02 | Touch targets on the reader are at least 24px at 375px | /paths/foundations/single-server, /blogs/database-melts-at-10k-rps | PASS | rows=[{"route":"/paths/foundations/single-server","small":[],"total":8,"screenshot":"C:\\Users\\varun\\AppData\\Local\\Temp\\runtime-audit-shots\\touch-lesson.png"},{"route":"/blogs/database-melts-at-10k-rps","small":[],"total":7,"screenshot":"C:\\Users\\varun\\App |
-| RSP-03 | Command palette and utility dock overlay content without clipping | /paths | PASS | palette={"x":16,"y":97.4375,"width":343,"height":532.5}; paletteZ=81; dock={"x":16,"y":442.1647644042969,"width":317.3966369628906,"height":309.2997741699219} |
+| RSP-03 | Command palette and utility dock overlay content without clipping | /paths | PASS | palette={"x":16,"y":97.4375,"width":343,"height":532.5}; paletteZ=81; dock={"x":16,"y":441.4793395996094,"width":317.93804931640625,"height":309.8273620605469} |
 
 ## Reproducible steps
 
@@ -159,9 +159,9 @@
 | PAL-01 | Command palette | Ctrl+K opens the palette on every audited route and Escape closes it | P1 | PASS | routes=9; attempts=[1,1,1,1,1,1,1,1,1] |
 | PAL-02 | Command palette | Fuzzy search covers tracks, lessons, blogs, labs, tools and notation as advertised | P1 | PASS | coverage=[{"group":"tracks","term":"foundations","expect":"foundations","matches":["System Design Foundations Path /paths/foundations","Single Server to Scale Foundations /paths/foundations/single-server","Networking and Protocols Foundations /paths/foundations/network; totalItems=10 |
 | PAL-03 | Command palette | Arrow keys move selection, Enter navigates, Escape cancels without navigation | P1 | PASS | firstSelected=Map Concept map /map; downSelected=LLD: LRU and LFU Cache Case Studies /paths/case-studies/lld-lru-cache; upSelected=Map Concept map /map |
-| THM-01 | Theme | Light theme applies to all audited routes with >= 4.5:1 heading contrast | P1 | PASS | measurements=[{"route":"/paths","themeLight":true,"bodyBg":"rgb(246,242,234)","h1Contrast":14.85,"tertiaryContrast":4.12},{"route":"/paths/foundations/single-server","themeLight":true,"bodyBg":"rgb(246,242,234)","h1Contrast":14.85,"tertiaryContrast":4.12},{"route":"/blogs/; note=tertiary text below 4.5:1 on /paths (4.12:1), /paths/foundations/single-server (4.12:1), /blogs/database-melts-at-10k-rp |
+| THM-01 | Theme | Light theme applies to all audited routes with >= 4.5:1 heading contrast | P1 | PASS | measurements=[{"route":"/paths","themeLight":true,"bodyBg":"rgb(246,242,234)","h1Contrast":14.85,"tertiaryContrast":5.18},{"route":"/paths/foundations/single-server","themeLight":true,"bodyBg":"rgb(246,242,234)","h1Contrast":14.85,"tertiaryContrast":5.18},{"route":"/blogs/ |
 | THM-02 | Theme | Settings theme toggle persists across reload and route changes | P1 | PASS | toggles=["dark→light→reload→/paths→dark→reload"] |
-| THM-03 | Theme | Default dark theme renders without a stray theme-light class | P2 | PASS | rows=[{"route":"/paths","themeLight":false,"bodyBg":"rgb(12,11,9)","h1Contrast":16.41,"tertiaryContrast":4.24},{"route":"/paths/foundations/single-server","themeLight":false,"bodyBg":"rgb(12,11,9)","h1Contrast":16.41,"tertiaryContrast":4.24},{"route":"/blogs/databa |
+| THM-03 | Theme | Default dark theme renders without a stray theme-light class | P2 | PASS | rows=[{"route":"/paths","themeLight":false,"bodyBg":"rgb(12,11,9)","h1Contrast":16.41,"tertiaryContrast":5.32},{"route":"/paths/foundations/single-server","themeLight":false,"bodyBg":"rgb(12,11,9)","h1Contrast":16.41,"tertiaryContrast":5.32},{"route":"/blogs/databa |
 | CUR-01 | Custom cursor | Cursor renders with read/inspect/interactive context states | P1 | PASS | neutral=default; read=read; inspect=inspect |
 | CUR-02 | Custom cursor | Cursor toggle persists and the native pointer returns when disabled | P1 | PASS | persisted=true |
 | CUR-03 | Custom cursor | Touch and reduced-motion contexts disable the custom cursor | P1 | PASS | observations=[{"touch":true,"reducedMotion":false,"hasClass":false,"hasNode":false},{"touch":false,"reducedMotion":true,"hasClass":false,"hasNode":false}] |
@@ -169,7 +169,7 @@
 | AMB-02 | Ambient background | Ambient animation loop pauses while the document is hidden | P2 | PASS | supported=true; animatesWhileVisible=true; frozenWhileHidden=true |
 | AMB-03 | Ambient background | Ambient presence on reduced-motion devices is a static wash, not a canvas loop | P2 | PASS | observations=[{"route":"/paths/foundations/single-server","reducedMotion":true,"staticWash":true,"backgroundStable":true,"ambientCanvasCount":0},{"route":"/blogs/database-melts-at-10k-rps","reducedMotion":true,"staticWash":true,"backgroundStable":true,"ambientCanvasCount": |
 | RDR-01 | Reader | Step dots, Next/Previous, arrow keys and manual scroll stay in sync | P1 | PASS | dot3=3; keyboard=[4,3]; scroll=2 |
-| RDR-02 | Reader | Sticky mode bar stays below the header and above page content after scrolling | P2 | PASS | rows=[{"route":"/paths/foundations/single-server","barTop":56,"headerBottom":57,"barZ":30,"headerZ":40,"scrollY":976},{"route":"/blogs/database-melts-at-10k-rps","barTop":56,"headerBottom":57,"barZ":30,"headerZ":40,"scrollY":1400}] |
+| RDR-02 | Reader | Sticky mode bar stays below the header and above page content after scrolling | P2 | PASS | rows=[{"route":"/paths/foundations/single-server","barTop":56,"headerBottom":57,"barZ":30,"headerZ":40,"scrollY":1162},{"route":"/blogs/database-melts-at-10k-rps","barTop":56,"headerBottom":57,"barZ":30,"headerZ":40,"scrollY":1400}] |
 | RDR-03 | Reader | Reading-mode changes hold the active step (no scroll observer snap-back) | P1 | PASS | observations=[{"mode":"Story","step":2},{"mode":"Engineer","step":2},{"mode":"Both","step":2}] |
 | RDR-04 | Reader | Opening a lesson is not a meaningful read; reaching its final step is | P1 | PASS | steps=4; onOpen=false; onStep2=false |
 | RDR-05 | Reader | Arrow keys replay the keyed visual body transition forward and back | P1 | PASS | forward={"svgReplaced":true,"gAdds":0,"gRemoves":0,"version":"STEP 1 -> STEP 2"}; backward={"svgReplaced":true,"gAdds":0,"gRemoves":0,"version":"STEP 2 -> STEP 1"} |
@@ -177,9 +177,9 @@
 | BLG-02 | Blogs index | Blogs index exposes tag/category filters | P2 | PASS | filterControls=1; screenshot=C:\Users\varun\AppData\Local\Temp\runtime-audit-shots\blogs-no-tag-filters.png |
 | BLG-03 | Blogs index | Opening a field note is not a meaningful read; reaching its final step is | P1 | PASS | steps=5; onOpen=false; onStep2=false |
 | VIS-01 | Bespoke visuals | Tokenization, Kubernetes and LLD LRU lessons load their titled bespoke visuals | P1 | PASS | observations=[{"route":"/paths/ai-engineering/tokenization","title":"tokenization","text":"tokenizationSTEP 1raw text · charactersthe cat'the cat' → 7 characters, but the model never sees characters"},{"route":"/paths/backend-cloud/kubernetes","title":"k8s reconcile","text |
-| LAND-01 | Landing | Closing CTA exists and its primary link navigates to /labs | P1 | PASS | href=/labs; landed=https://sys-craft.vercel.app/labs |
+| LAND-01 | Landing | Closing CTA exists and its primary link navigates to /labs | P1 | PASS | href=/labs; landed=http://127.0.0.1:4173/labs |
 | LAND-02 | Landing | Bento and closing grids align without overflow at 390 and 1440 | P1 | PASS | rows=[{"viewport":"390","overflowPx":0,"grids":{"bento":{"cols":1,"cells":3},"closing":{"cols":1,"cells":2}}},{"viewport":"1440","overflowPx":0,"grids":{"bento":{"cols":3,"cells":3},"closing":{"cols":12,"cells":2}}}] |
-| LAB-01 | Labs | Labs card excerpts contain no raw Markdown markers | P2 | PASS | checked=16; markers=0 |
+| LAB-01 | Labs | Labs card excerpts contain no raw Markdown markers | P2 | PASS | checked=32; markers=0 |
 | MAP-01 | Knowledge map | Zoom, reset, pan, selection, prerequisites and navigation work together | P1 | PASS | zoom=["100%","130%","115%","100%"]; panned=true; selected=Distributed Systems |
 | MAP-02 | Knowledge map | Zoom controls clamp to 70%-180% | P2 | PASS | minText=70%; maxText=180% |
 | TOOL-01 | Tools | Calculators stay finite for zero, huge, negative and empty inputs | P1 | PASS | observations=[{"section":"capacity-title","input":"cap-dau","typed":"0","rows":["0.00","0.00","0.00","0.00"],"bad":[]},{"section":"capacity-title","input":"cap-dau","typed":"1e15","rows":["138888888.89","694444444.44","10512000000.00","8888888.89"],"bad":[]},{"section":"ca; note=empty input normalised to "0" by Number("") |
@@ -193,7 +193,7 @@
 | DAT-03 | Export / import | Valid import replaces state and survives a full reload | P1 | PASS | lessons=["url-shortener"]; theme=dark |
 | RSP-01 | Responsive | No horizontal overflow at 375 / 768 / 1280 / 1440 across audited routes | P1 | PASS | checked=28; maxOverflowPx=0 |
 | RSP-02 | Responsive | Touch targets on the reader are at least 24px at 375px | P2 | PASS | rows=[{"route":"/paths/foundations/single-server","small":[],"total":8,"screenshot":"C:\\Users\\varun\\AppData\\Local\\Temp\\runtime-audit-shots\\touch-lesson.png"},{"route":"/blogs/database-melts-at-10k-rps","small":[],"total":7,"screenshot":"C:\\Users\\varun\\App |
-| RSP-03 | Responsive | Command palette and utility dock overlay content without clipping | P2 | PASS | palette={"x":16,"y":97.4375,"width":343,"height":532.5}; paletteZ=81; dock={"x":16,"y":442.1647644042969,"width":317.3966369628906,"height":309.2997741699219} |
+| RSP-03 | Responsive | Command palette and utility dock overlay content without clipping | P2 | PASS | palette={"x":16,"y":97.4375,"width":343,"height":532.5}; paletteZ=81; dock={"x":16,"y":441.4793395996094,"width":317.93804931640625,"height":309.8273620605469} |
 | ERR-01 | Errors | No hydration warnings, uncaught page errors, or same-origin console/HTTP failures | P1 | PASS | hydration=0; pageErrors=0; appConsole=0 |
 
 ## Browser error telemetry
@@ -204,7 +204,7 @@
   "appConsole": 0,
   "appHttp": 0,
   "appNetwork": 0,
-  "abortedByHarness": 1043,
+  "abortedByHarness": 784,
   "crossOriginNetwork": 0,
   "samples": {
     "hydration": [],
@@ -213,9 +213,9 @@
     "appHttp": [],
     "appNetwork": [],
     "abortedByHarness": [
-      "net::ERR_ABORTED https://sys-craft.vercel.app/",
-      "net::ERR_ABORTED https://sys-craft.vercel.app/paths",
-      "net::ERR_ABORTED https://sys-craft.vercel.app/blogs"
+      "net::ERR_ABORTED http://127.0.0.1:4173/",
+      "net::ERR_ABORTED http://127.0.0.1:4173/paths",
+      "net::ERR_ABORTED http://127.0.0.1:4173/canvas"
     ]
   }
 }

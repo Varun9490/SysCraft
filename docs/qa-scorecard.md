@@ -1,7 +1,7 @@
 # SysCraft production QA scorecard
 
-- Generated (UTC): 2026-11-28T06:12:51.121Z
-- BASE_URL: `https://sys-craft.vercel.app`
+- Generated (UTC): 2026-11-28T12:00:08.179Z
+- BASE_URL: `http://127.0.0.1:4173`
 - Overall score: **100 / 100**
 - Checks: 36/36 passed (0 failed)
 - Critical failures: 0 — run exit status: PASS
@@ -33,7 +33,7 @@
 - Hydration warnings: 0
 - Uncaught page errors: 0
 - HTTP >= 400 (same-origin): 0
-- Failed requests (all origins): 293
+- Failed requests (all origins): 250
 
 ## Check log
 

@@ -41,7 +41,15 @@ import {
   type PracticeSettings,
 } from '@/engine/practiceStats';
 import { isSoundEnabled, setSoundEnabled } from '@/engine/soundEngine';
-import { BACKUP_FORMAT, exportBackup, importBackup, wipeLocalData } from '@/store/db';
+import {
+  BACKUP_FORMAT,
+  MAX_BACKUP_BYTES,
+  deleteAllLocalData,
+  exportBackup,
+  importBackup,
+  type DeleteAllReport,
+  type RestoreMode,
+} from '@/store/db';
 import { useCanvasStore } from '@/store/useCanvasStore';
 
 /**
@@ -55,6 +63,21 @@ import { useCanvasStore } from '@/store/useCanvasStore';
  */
 
 type Provider = ByokConfig['provider'];
+
+function describeWipe(report: DeleteAllReport): string {
+  const removed =
+    report.localStorageDeleted.length +
+    report.legacyStorageDeleted.length +
+    report.secretsDeleted.length +
+    report.sessionStorageDeleted.length;
+  const caches = report.aiCaches?.deleted.length ?? 0;
+  const summary = `Deleted ${report.databaseTablesCleared} database tables, ${removed} stored keys, ${report.legacyDatabases?.deleted.length ?? 0} legacy databases${
+    report.aiCaches ? `, and ${caches} AI model caches` : ''
+  }.`;
+  return report.ok
+    ? `${summary} Reloading…`
+    : `${summary} Some items could not be deleted: ${report.errors.join('; ')} No reload was performed so you can retry.`;
+}
 
 const PROVIDER_META: Array<{ id: Provider; label: string; modelPlaceholder: string }> = [
   { id: 'gemini', label: 'Google Gemini', modelPlaceholder: 'gemini-2.0-flash' },
@@ -91,6 +114,8 @@ export function SettingsPanel() {
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const [dataMessage, setDataMessage] = useState<string | null>(null);
   const [wipeArmed, setWipeArmed] = useState(false);
+  const [restoreMode, setRestoreMode] = useState<RestoreMode>('merge');
+  const [includeAiCaches, setIncludeAiCaches] = useState(true);
 
   useEffect(() => {
     const byok = getByokConfig();
@@ -173,30 +198,53 @@ export function SettingsPanel() {
     setDataMessage('Backup downloaded — the file contains every local SysCraft record.');
   }, []);
 
-  const importFile = useCallback(async (file: File | null) => {
-    if (!file) return;
-    setDataMessage(null);
-    const text = await file.text();
-    const result = await importBackup(text);
-    if (!result.ok) {
-      setDataMessage(result.error ?? 'Import failed.');
-      return;
-    }
-    setDataMessage(
-      `Imported ${result.rows} database rows and ${result.keys} preference keys. Reload to see the restored state everywhere.`,
-    );
-  }, []);
+  const importFile = useCallback(
+    async (file: File | null) => {
+      if (!file) return;
+      setDataMessage(null);
+      // Preflight size before reading: a corrupt or hostile file is rejected
+      // without allocating its contents or touching either store.
+      if (file.size > MAX_BACKUP_BYTES) {
+        setDataMessage(`Backup is too large (${file.size} bytes). The limit is ${MAX_BACKUP_BYTES} bytes; nothing was changed.`);
+        return;
+      }
+      let text: string;
+      try {
+        text = await file.text();
+      } catch {
+        setDataMessage('The backup file could not be read. Nothing was changed.');
+        return;
+      }
+      const result = await importBackup(text, { mode: restoreMode });
+      if (!result.ok) {
+        setDataMessage(`${result.mode === 'replace' ? 'Replace' : 'Merge'} failed: ${result.error ?? 'Import failed.'}`);
+        return;
+      }
+      const prefix = result.mode === 'replace' ? 'Replaced all local data' : 'Merged the backup';
+      const removals =
+        result.mode === 'replace'
+          ? ` Removed ${result.removedRows ?? 0} existing database rows and ${result.removedKeys ?? 0} preference keys.`
+          : '';
+      setDataMessage(
+        `${prefix}: restored ${result.rows} database rows and ${result.keys} preference keys.${removals} Reload to see the restored state everywhere.`,
+      );
+    },
+    [restoreMode],
+  );
 
   const doWipe = useCallback(async () => {
     if (!wipeArmed) {
       setWipeArmed(true);
-      setDataMessage('This deletes blueprints, cards, labs, play scores, and settings on this device. Click again to confirm.');
+      setDataMessage(
+        'This deletes blueprints, cards, labs, play scores, settings, legacy SystemCanvas data, and your saved keys on this device. Click again to confirm.',
+      );
       return;
     }
-    await wipeLocalData();
-    setDataMessage('All local SysCraft data deleted. Reloading…');
-    window.setTimeout(() => window.location.reload(), 900);
-  }, [wipeArmed]);
+    const report = await deleteAllLocalData({ includeAiCaches });
+    setDataMessage(describeWipe(report));
+    setWipeArmed(false);
+    if (report.ok) window.setTimeout(() => window.location.reload(), 900);
+  }, [includeAiCaches, wipeArmed]);
 
   const formatBytes = (bytes: number): string => {
     if (bytes < 1024) return `${bytes} B`;
@@ -514,7 +562,9 @@ export function SettingsPanel() {
         <p className="mt-2 text-[12.5px] leading-relaxed text-content-secondary">
           Backup format <span className="font-mono text-content-secondary">{BACKUP_FORMAT}</span> bundles all five IndexedDB
           tables (blueprints, custom resources, FSRS cards, lab progress, recordings) plus every{' '}
-          <span className="font-mono text-content-secondary">syscraft.*</span> preference key.
+          <span className="font-mono text-content-secondary">syscraft.*</span> and{' '}
+          <span className="font-mono text-content-secondary">syscraft-canvas-*</span> key. BYOK keys, bridge tokens, and
+          all other credentials are never included.
         </p>
         {usage && (
           <p className="mt-1.5 text-[11.5px] text-content-secondary">
@@ -523,6 +573,49 @@ export function SettingsPanel() {
             {persisted !== null ? ` · ${persisted ? 'storage marked persistent' : 'storage not yet marked persistent'}` : ''}
           </p>
         )}
+        <fieldset className="mt-4 rounded-xl border border-line bg-app/60 p-4">
+          <legend className="text-[12px] font-semibold text-content">Import behavior</legend>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <label
+              className={`flex cursor-pointer gap-2 rounded-lg border p-3 text-[11.5px] leading-relaxed transition ${
+                restoreMode === 'merge' ? 'border-brass/60 bg-brass/[0.07]' : 'border-line hover:border-brass/40'
+              }`}
+            >
+              <input
+                type="radio"
+                name="restore-mode"
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-brass"
+                checked={restoreMode === 'merge'}
+                onChange={() => setRestoreMode('merge')}
+              />
+              <span>
+                <strong className="text-content">Merge (keep existing)</strong>
+                <span className="block text-content-secondary">
+                  Adds backup records. Current blueprints, cards, labs, and keys not present in the file are kept.
+                </span>
+              </span>
+            </label>
+            <label
+              className={`flex cursor-pointer gap-2 rounded-lg border p-3 text-[11.5px] leading-relaxed transition ${
+                restoreMode === 'replace' ? 'border-brass/60 bg-brass/[0.07]' : 'border-line hover:border-brass/40'
+              }`}
+            >
+              <input
+                type="radio"
+                name="restore-mode"
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-brass"
+                checked={restoreMode === 'replace'}
+                onChange={() => setRestoreMode('replace')}
+              />
+              <span>
+                <strong className="text-content">Replace (exact restore)</strong>
+                <span className="block text-content-secondary">
+                  Deletes current SysCraft data first, then restores exactly the file. Saved API keys are kept.
+                </span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -555,6 +648,23 @@ export function SettingsPanel() {
             {wipeArmed ? 'Confirm delete' : 'Delete all local data'}
           </button>
         </div>
+        <label className="mt-3 flex cursor-pointer items-start gap-2 text-[11.5px] leading-relaxed text-content-secondary">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-brass"
+            checked={includeAiCaches}
+            onChange={(e) => setIncludeAiCaches(e.target.checked)}
+          />
+          <span>
+            Also delete downloaded WebGPU/AI model caches (~0.8 GB) when I confirm deletion. Service-worker updates keep
+            these caches unless this box is checked.
+          </span>
+        </label>
+        <p className="mt-2 text-[11px] leading-relaxed text-content-secondary">
+          Deletion covers current and legacy <span className="font-mono">syscanvas/systemcanvas</span> keys, both Dexie
+          database generations, and saved credentials. Any item that cannot be removed is reported instead of being
+          silently skipped.
+        </p>
         {dataMessage && <p className="mt-3 text-[11.5px] leading-relaxed text-content-secondary">{dataMessage}</p>}
       </section>
 

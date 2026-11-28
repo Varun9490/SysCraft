@@ -5,7 +5,18 @@
  * global shell must not import the full lesson, blog, or guided-lab registries.
  */
 
-export type SearchEntryType = "track" | "lesson" | "blog" | "lab" | "tool" | "notation";
+import { SEARCH_INDEX_GROUPS } from "./searchIndex";
+
+export type SearchEntryType =
+  | "track"
+  | "lesson"
+  | "blog"
+  | "lab"
+  | "tool"
+  | "notation"
+  | "resource"
+  | "security"
+  | "action";
 
 export type SearchEntry = {
   id: string;
@@ -403,4 +414,16 @@ export const SEARCH_GROUPS: readonly SearchGroup[] = [
       keywords: [symbol, keywords],
     })),
   },
+  ...SEARCH_INDEX_GROUPS.map((group) => ({
+    type: group.type,
+    heading: group.heading,
+    entries: group.entries.map((entry) => ({
+      id: entry.id,
+      type: entry.type,
+      label: entry.label,
+      href: entry.href,
+      hint: entry.hint,
+      keywords: entry.keywords,
+    })),
+  })),
 ];

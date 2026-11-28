@@ -1,10 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useState } from "react";
-import { Check, Database, Download, RotateCcw } from "@/components/ui/icons";
+import { Check, Database, Download, FileJson, RotateCcw } from "@/components/ui/icons";
 import { exportLearnerJson, importLearnerJson } from "@/learning/platform/storage";
 import type { BreakMinutes, LearningMode, ThemePref } from "@/learning/platform/types";
 import { useLearnerPlatformStore } from "@/store/useLearnerPlatformStore";
+import {
+  buildSceneFileJson,
+  MAX_SCENE_FILE_BYTES,
+  parseSceneFileJson,
+  type PersistedCanvasState,
+} from "@/store/canvasPersistence";
+import { useCanvasStore, type CanvasFlowEdge, type CanvasFlowNode } from "@/store/useCanvasStore";
 
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 
@@ -33,6 +40,11 @@ function dateStamp(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+/** Filename-safe scene name; the document itself keeps the original name. */
+function slugSceneName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "scene";
 }
 
 /**
@@ -93,6 +105,61 @@ export function LearnerDataPanel() {
       }
     },
     [replaceState],
+  );
+
+  const currentSceneState = useCallback((): PersistedCanvasState => {
+    const state = useCanvasStore.getState();
+    return {
+      nodes: state.nodes,
+      edges: state.edges,
+      sceneName: state.sceneName,
+      edgeStyle: state.edgeStyle,
+      semanticZoomLevel: state.semanticZoomLevel,
+    };
+  }, []);
+
+  const exportCanvasScene = useCallback(() => {
+    try {
+      const state = useCanvasStore.getState();
+      const json = buildSceneFileJson(currentSceneState());
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `syscraft-${slugSceneName(state.sceneName)}.syscraft.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setStatus(`Exported canvas scene “${state.sceneName}” — topology and scene name included.`);
+    } catch {
+      setStatus("Scene export was blocked by this browser.");
+    }
+  }, [currentSceneState]);
+
+  const importCanvasScene = useCallback(
+    async (file: File | null) => {
+      if (!file) return;
+      if (file.size > MAX_SCENE_FILE_BYTES) {
+        setStatus("That scene file is larger than 2 MB. Choose a smaller one.");
+        return;
+      }
+      try {
+        const result = parseSceneFileJson(await file.text());
+        if (!result.ok || !result.scene) {
+          setStatus(result.reason ?? "That file is not a valid SysCraft scene — nothing was changed.");
+          return;
+        }
+        const store = useCanvasStore.getState();
+        store.replaceTopology(result.scene.nodes as CanvasFlowNode[], result.scene.edges as CanvasFlowEdge[]);
+        store.setSceneName(result.name ?? "Untitled system");
+        setStatus(
+          `Imported “${result.name}” (${result.scene.nodes.length} nodes, ${result.scene.edges.length} edges). ` +
+            (result.warnings.length > 0 ? result.warnings[0] : "Scene name and topology restored."),
+        );
+      } catch {
+        setStatus("That scene file could not be read — nothing was changed.");
+      }
+    },
+    [],
   );
 
   const resetLearningProgress = useCallback(() => {
@@ -275,6 +342,43 @@ export function LearnerDataPanel() {
             </select>
           </div>
         </div>
+      </div>
+
+      <div className="mt-6 rounded-xl border border-line bg-app p-4 sm:p-5">
+        <div className="flex items-center gap-2">
+          <FileJson size={16} className="text-brass" aria-hidden="true" />
+          <h3 className="text-[13px] font-semibold text-content">Canvas scene file</h3>
+        </div>
+        <p className="mt-2 max-w-2xl text-[12px] leading-relaxed text-content-secondary">
+          Export saves the current canvas as one individual <code>.syscraft.json</code> file with its scene name and
+          complete topology. Import replaces the canvas in this browser, including the scene name; custom primitives
+          are referenced by id only and must already exist in your local library.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={exportCanvasScene}
+            className="inline-flex items-center gap-2 rounded-xl border border-brass/50 bg-brass/10 px-4 py-2.5 text-[13px] font-semibold text-brass transition-colors hover:bg-brass/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass/60"
+          >
+            <Download size={16} aria-hidden="true" />
+            Export scene JSON
+          </button>
+        </div>
+        <label htmlFor="canvas-scene-file" className="mt-5 block text-[12px] font-medium text-content">
+          Import scene JSON
+        </label>
+        <input
+          id="canvas-scene-file"
+          type="file"
+          accept=".json,application/json"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0] ?? null;
+            event.currentTarget.value = "";
+            void importCanvasScene(file);
+          }}
+          className="mt-2 block w-full rounded-xl border border-line bg-app-raised px-3 py-2 text-[12px] text-content-secondary file:mr-3 file:rounded-lg file:border file:border-line file:bg-app file:px-3 file:py-1.5 file:text-[12px] file:font-medium file:text-content focus:border-brass/60 focus:outline-none"
+        />
+        <p className="mt-2 text-[11px] text-content-tertiary">Choose a SysCraft scene file up to 2 MB.</p>
       </div>
 
       {status ? (

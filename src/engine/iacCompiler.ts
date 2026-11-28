@@ -1,5 +1,7 @@
 import { SEED_RESOURCES } from "@/data/seedResources";
 import type { GraphTopology } from "@/types/simulation";
+import { computeTopologyCost } from "./costModel";
+import { buildDesignDocMermaid } from "./designDoc";
 
 /**
  * Infrastructure-as-Code compilers (Milestone 7).
@@ -27,17 +29,9 @@ function sortedNodes(topology: GraphTopology) {
   return [...topology.nodes].sort((a, b) => a.id.localeCompare(b.id));
 }
 
-function costPerHour(resourceId: string, override?: number): number {
-  if (typeof override === "number" && override >= 0) return override;
-  return seedById.get(resourceId)?.defaults.costPerHourUsd ?? 0.1;
-}
-
-/** Monthly burn ≈ Σ hourly × 730. */
+/** Monthly burn from the one canonical FinOps model (Σ hourly × 730). */
 export function estimateMonthlyCost(topology: GraphTopology): number {
-  return topology.nodes.reduce(
-    (sum, n) => sum + costPerHour(n.resourceId, n.costPerHourUsdOverride) * Math.max(1, Math.floor(n.replicationFactor)) * 730,
-    0,
-  );
+  return computeTopologyCost(topology).monthlyUsd;
 }
 
 function terraformResourceFor(resourceId: string, name: string, replicas: number, region: string): string {
@@ -254,29 +248,9 @@ export function compileKubernetes(topology: GraphTopology): string {
   return `${docs.join("\n")}\n`;
 }
 
+/** Escaped, collision-safe, deterministically ordered Mermaid (see designDoc). */
 export function compileMermaid(topology: GraphTopology): string {
-  const nodes = sortedNodes(topology);
-  const lines = ["flowchart LR"];
-  const regions = new Map<string, typeof nodes>();
-  for (const n of nodes) {
-    if (!regions.has(n.region)) regions.set(n.region, []);
-    regions.get(n.region)?.push(n);
-  }
-  for (const [region, members] of regions) {
-    lines.push(`  subgraph ${slug(region)}["${region}"]`);
-    for (const n of members) {
-      const label = `${slug(n.id)}["${n.resourceId}<br/>c=${Math.max(1, Math.floor(n.replicationFactor))} · ${n.baseThroughputRps}rps"]`;
-      lines.push(`    ${label}`);
-    }
-    lines.push("  end");
-  }
-  const ids = new Set(nodes.map((n) => n.id));
-  for (const e of topology.edges) {
-    if (ids.has(e.source) && ids.has(e.target)) {
-      lines.push(`  ${slug(e.source)} --> ${slug(e.target)}`);
-    }
-  }
-  return `${lines.join("\n")}\n`;
+  return buildDesignDocMermaid(topology);
 }
 
 export interface RfcOptions {
@@ -297,7 +271,7 @@ export function compileRfc(topology: GraphTopology, options: RfcOptions = {}): s
   const lines = [
     `# RFC: ${options.title ?? "Untitled system"}`,
     ``,
-    `Author: ${options.author ?? "SysCraft workbench"} · Date: ${options.date ?? new Date().toISOString().slice(0, 10)}`,
+    `Author: ${options.author ?? "SysCraft workbench"}${options.date ? ` · Date: ${options.date}` : ""}`,
     ``,
     `## 1. Overview`,
     ``,
@@ -362,7 +336,7 @@ export function compileExcalidraw(topology: GraphTopology): string {
       versionNonce: i + 100,
       isDeleted: false,
       boundElements: null,
-      updated: Date.now(),
+      updated: 0,
       link: null,
       locked: false,
       text: n.resourceId,
@@ -395,7 +369,7 @@ export function compileExcalidraw(topology: GraphTopology): string {
       versionNonce: elements.length + 100,
       isDeleted: false,
       boundElements: null,
-      updated: Date.now(),
+      updated: 0,
       link: null,
       locked: false,
       points: [[0, 0], [tgt.position.x - src.position.x - 200, tgt.position.y - src.position.y]],

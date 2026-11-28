@@ -66,15 +66,32 @@ export const SYSCRAFT_CANVAS_STORAGE_PREFIX = "syscraft-canvas-";
 export const SYSCRAFT_CANVAS_STORAGE_KEY = "syscraft-canvas-v1";
 export const SYSCRAFT_LAB_CANVAS_STORAGE_PREFIX = `${SYSCRAFT_CANVAS_STORAGE_KEY}:lab:`;
 export const BYOK_STORAGE_KEY = "syscraft.byok";
+export const BRIDGE_ENABLED_STORAGE_KEY = "syscraft.opencodeBridge";
+export const BRIDGE_TOKEN_STORAGE_KEY = "syscraft.opencodeBridgeToken";
+
+/**
+ * Every credential or credential-bearing control key. These are owned data
+ * for deletion purposes but are never placed in a progress backup.
+ * See `backup/registry.ts` for the single owned-key/deletion registry.
+ */
+export const SECRET_STORAGE_KEYS = [
+  BYOK_STORAGE_KEY,
+  BRIDGE_ENABLED_STORAGE_KEY,
+  BRIDGE_TOKEN_STORAGE_KEY,
+] as const;
+
+export function isSecretStorageKey(key: string): boolean {
+  return (SECRET_STORAGE_KEYS as readonly string[]).includes(key);
+}
 
 /** Session-independent keys owned by SysCraft, including the reset secret. */
 export function isSysCraftOwnedStorageKey(key: string): boolean {
   return key.startsWith(SYSCRAFT_LS_PREFIX) || key.startsWith(SYSCRAFT_CANVAS_STORAGE_PREFIX);
 }
 
-/** Normal backups never carry provider credentials unless the format changes. */
+/** Normal backups never carry provider credentials or bridge secrets. */
 export function isSysCraftBackupStorageKey(key: string): boolean {
-  return isSysCraftOwnedStorageKey(key) && key !== BYOK_STORAGE_KEY;
+  return isSysCraftOwnedStorageKey(key) && !isSecretStorageKey(key);
 }
 
 export const MAX_BACKUP_BYTES = 32 * 1024 * 1024;

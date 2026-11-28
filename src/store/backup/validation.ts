@@ -1,7 +1,6 @@
-import { isLearnerState, LEARNER_STORAGE_KEY } from "@/learning/platform/types";
 import {
   BACKUP_FORMAT,
-  BYOK_STORAGE_KEY,
+  isSecretStorageKey,
   isSysCraftOwnedStorageKey,
   MAX_BACKUP_BYTES,
   MAX_BACKUP_ROW_BYTES,
@@ -19,6 +18,7 @@ import {
   type SysCraftBackup,
   type SysCraftTableName,
 } from "./schema";
+import { storageValueError } from "./registry";
 
 export interface ValidatedBackup {
   ok: true;
@@ -214,19 +214,14 @@ function validateLocalStorage(value: unknown): Record<string, string> {
       `Backup localStorage value for "${key}" is oversized.`,
     );
 
-    // Older v1 backups contained BYOK. Validate the value for compatibility,
-    // but never restore a credential from a normal progress backup.
-    if (key === BYOK_STORAGE_KEY) continue;
+    // Older v1 backups carried BYOK/bridge credentials. Validate their shape
+    // for compatibility, but never restore a secret from a progress backup.
+    if (isSecretStorageKey(key)) continue;
 
-    if (key === LEARNER_STORAGE_KEY) {
-      let learner: unknown;
-      try {
-        learner = JSON.parse(entry);
-      } catch {
-        fail(`Backup localStorage value for "${key}" is not valid learner JSON.`);
-      }
-      assert(isLearnerState(learner), `Backup localStorage value for "${key}" is not a valid learner state.`);
-    }
+    // Per-key semantic validation happens before the caller touches a store;
+    // malformed predictions, incidents, and preferences are rejected here.
+    const valueError = storageValueError(key, entry);
+    if (valueError) fail(valueError);
     localStorage[key] = entry;
   }
   return localStorage;

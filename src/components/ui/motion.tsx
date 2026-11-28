@@ -2,8 +2,15 @@
 
 import { useRef } from "react";
 import { motion, useMotionValue, useSpring, useTransform } from "framer-motion";
+import { useMotionPreferences } from "./interactive/useMotionPreferences";
 
 export const EASE = [0.22, 1, 0.36, 1] as const;
+
+/**
+ * Legacy motion primitives. Each one now consults the shared SSR-safe motion
+ * snapshot: the server (and a reduced-motion visitor) receives plain, visible
+ * markup, so no static/no-JS content is ever hidden behind an animation.
+ */
 
 /* ------------------------------------------------------------------ */
 /* Scroll reveal                                                       */
@@ -24,6 +31,9 @@ export function Reveal({
   x?: number;
   once?: boolean;
 }) {
+  const { reducedMotion } = useMotionPreferences();
+  if (reducedMotion) return <div className={className}>{children}</div>;
+
   return (
     <motion.div
       className={className}
@@ -46,6 +56,9 @@ export function StaggerGroup({
   className?: string;
   stagger?: number;
 }) {
+  const { reducedMotion } = useMotionPreferences();
+  if (reducedMotion) return <div className={className}>{children}</div>;
+
   return (
     <motion.div
       className={className}
@@ -71,6 +84,9 @@ export function StaggerChild({
   className?: string;
   y?: number;
 }) {
+  const { reducedMotion } = useMotionPreferences();
+  if (reducedMotion) return <div className={className}>{children}</div>;
+
   return (
     <motion.div
       className={className}
@@ -97,11 +113,14 @@ export function Magnetic({
   className?: string;
   strength?: number;
 }) {
+  const { reducedMotion, finePointer } = useMotionPreferences();
   const ref = useRef<HTMLDivElement>(null);
   const mx = useMotionValue(0);
   const my = useMotionValue(0);
   const x = useSpring(mx, { stiffness: 190, damping: 16, mass: 0.4 });
   const y = useSpring(my, { stiffness: 190, damping: 16, mass: 0.4 });
+
+  if (reducedMotion || !finePointer) return <div className={className}>{children}</div>;
 
   return (
     <motion.div
@@ -140,6 +159,7 @@ export function TiltCard({
   intensity?: number;
   glare?: boolean;
 }) {
+  const { reducedMotion, finePointer } = useMotionPreferences();
   const ref = useRef<HTMLDivElement>(null);
   const px = useMotionValue(0.5);
   const py = useMotionValue(0.5);
@@ -153,6 +173,14 @@ export function TiltCard({
     ([gx, gy]) =>
       `radial-gradient(320px circle at ${gx} ${gy}, rgb(var(--accent-bright) / 0.16), transparent 62%)`,
   );
+
+  if (reducedMotion || !finePointer) {
+    return (
+      <div className="perspective-near h-full">
+        <div className={`h-full ${className ?? ""}`}>{children}</div>
+      </div>
+    );
+  }
 
   return (
     <div className="perspective-near h-full">
@@ -193,7 +221,8 @@ export function TiltCard({
  * Renders the real value on the server, without JavaScript, and on the first
  * client paint. Trust beats theatrics: a stat that counts up from 0 shows
  * crawlers and non-JS visitors nothing, so we present the honest number
- * statically (the surrounding section animates opacity instead).
+ * statically (the surrounding section animates opacity instead). Because it
+ * never animates, this component is reduced-motion compliant by construction.
  */
 export function Counter({
   to,
@@ -210,7 +239,7 @@ export function Counter({
   className?: string;
 }) {
   return (
-    <span className={className}>
+    <span className={`tabular-nums ${className ?? ""}`}>
       {prefix}
       {to.toFixed(decimals)}
       {suffix}
@@ -231,6 +260,9 @@ export function Marquee({
   className?: string;
   reverse?: boolean;
 }) {
+  const { reducedMotion } = useMotionPreferences();
+  if (reducedMotion) return <div className={`relative flex overflow-hidden ${className ?? ""}`}>{children}</div>;
+
   return (
     <div className={`group relative flex overflow-hidden ${className ?? ""}`}>
       <div

@@ -61,7 +61,15 @@ export default function RootLayout({
         <BootRunner />
         <ThemeBridge />
         <PlatformRuntime />
-        <div id="main-content">{children}</div>
+        {/* Focusable skip target only — pages own their own <main>, so this
+            wrapper must never become a second main landmark. */}
+        <div
+          id="main-content"
+          tabIndex={-1}
+          className="min-w-0 scroll-mt-14 focus:outline-none"
+        >
+          {children}
+        </div>
       </body>
     </html>
   );

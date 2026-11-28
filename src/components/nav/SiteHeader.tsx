@@ -2,25 +2,62 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { ArrowRight, Menu, X } from "@/components/ui/icons";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowRight, ChevronRight, Menu, X } from "@/components/ui/icons";
+import { SharedLayoutIndicator } from "@/components/ui/motion/primitives";
+import { ExplorePopover, isExploreRoute } from "./ExplorePopover";
+import { LabsAnchor } from "./LabsAnchor";
 
-/** Primary verbs. Everything else lives in the panel or the footer index. */
-const PRIMARY_LINKS = [
-  { href: "/paths", label: "Paths" },
-  { href: "/blogs", label: "Blogs" },
-  { href: "/labs", label: "Labs" },
-  { href: "/map", label: "Map" },
-  { href: "/tools", label: "Tools" },
-  { href: "/quiz", label: "Quiz" },
-] as const;
+const MOBILE_TRIGGER =
+  "relative flex w-full items-center justify-between rounded-lg border border-line/60 px-3 py-2.5 text-[13px] transition-colors hover:border-line-strong";
 
-const LIBRARY_LINKS = [
+const MOBILE_CARD =
+  "relative flex items-center rounded-lg border border-line/60 px-3 py-2.5 text-[13px] transition-colors hover:border-line-strong hover:text-content";
+
+const MOBILE_LIBRARY = [
   { href: "/encyclopedia", label: "Encyclopedia" },
-  { href: "/learn", label: "Learn" },
-  { href: "/wiki", label: "Wiki" },
+  { href: "/wiki/primitives", label: "Primitive library" },
   { href: "/reference/numbers", label: "Numbers & claims" },
+  { href: "/wiki", label: "Wiki" },
 ] as const;
+
+const MOBILE_ARCHIVE = [
+  { href: "/learn", label: "Lesson archive" },
+  { href: "/topics", label: "Topics" },
+  { href: "/roadmap", label: "Roadmap" },
+  { href: "/case-studies", label: "Case studies" },
+  { href: "/practice", label: "Practice" },
+  { href: "/progress", label: "Your progress" },
+] as const;
+
+const MOBILE_MORE = [
+  { href: "/settings", label: "Settings" },
+  { href: "/pricing", label: "Free & pricing" },
+] as const;
+
+type MobileNavLink = { href: string; label: string };
+
+function MobileLink({
+  link,
+  pathname,
+  onNavigate,
+}: {
+  link: MobileNavLink;
+  pathname: string;
+  onNavigate: () => void;
+}) {
+  return (
+    <Link
+      href={link.href}
+      onClick={onNavigate}
+      className={`${MOBILE_CARD} ${
+        isActive(pathname, link.href) ? "border-brass/40 text-content" : "text-content-secondary"
+      }`}
+    >
+      <span className="relative z-10">{link.label}</span>
+    </Link>
+  );
+}
 
 function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
@@ -44,73 +81,118 @@ export function LogoMark({ size = 26 }: { size?: number }) {
   );
 }
 
+function PrimaryLink({
+  href,
+  label,
+  pathname,
+  layoutId,
+  mobile = false,
+  onNavigate,
+}: {
+  href: string;
+  label: string;
+  pathname: string;
+  layoutId: string;
+  mobile?: boolean;
+  onNavigate?: () => void;
+}) {
+  const active = isActive(pathname, href);
+  return (
+    <Link
+      href={href}
+      aria-current={active ? "page" : undefined}
+      onClick={onNavigate}
+      className={
+        mobile
+          ? `${MOBILE_CARD} ${active ? "border-brass/40 text-content" : "text-content-secondary"}`
+          : `relative rounded-md px-2.5 py-1.5 text-[12.5px] transition-colors ${
+              active ? "text-content" : "text-content-tertiary hover:text-content"
+            }`
+      }
+    >
+      {active && <SharedLayoutIndicator layoutId={layoutId} />}
+      <span className="relative z-10">{label}</span>
+    </Link>
+  );
+}
+
 export function SiteHeader() {
   const pathname = usePathname();
   // Keyed by pathname: navigating away closes the panel on the next render
   // without needing a synchronous state reset in an effect.
   const [menuState, setMenuState] = useState<{ pathname: string; open: boolean } | null>(null);
   const menuOpen = menuState !== null && menuState.pathname === pathname && menuState.open;
+  const headerRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+
+  const closeMenu = useCallback((restoreFocus: boolean) => {
+    setMenuState(null);
+    if (restoreFocus) menuButtonRef.current?.focus();
+  }, []);
+  const closeMenuOnNavigate = useCallback(() => setMenuState(null), []);
 
   useEffect(() => {
     if (!menuOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuState(null);
+      if (event.key !== "Escape") return;
+      // A Labs/Explore popover owns Escape while it is open: let it close and
+      // return focus to its own trigger instead of collapsing the whole menu.
+      if (typeof document !== "undefined" && document.querySelector('[data-nav-popover-open="true"]')) return;
+      event.preventDefault();
+      closeMenu(true);
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [menuOpen]);
+    const onPointerDown = (event: PointerEvent) => {
+      if (headerRef.current?.contains(event.target as Node)) return;
+      closeMenu(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [menuOpen, closeMenu]);
+
+  const labsActive = pathname === "/labs" || pathname.startsWith("/labs/");
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-line/60 bg-ink/90 backdrop-blur-xl">
-      <div className="section-container flex h-14 items-center justify-between gap-4">
-        <Link href="/" className="flex shrink-0 items-center gap-2.5" aria-label="SysCraft home">
+    <header
+      ref={headerRef}
+      className="sticky top-0 z-40 w-full border-b border-line/70 bg-ink/85 backdrop-blur-xl"
+    >
+      <div className="section-container flex h-14 items-center gap-4">
+        <Link
+          href="/"
+          onClick={closeMenuOnNavigate}
+          className="flex shrink-0 items-center gap-2.5"
+          aria-label="SysCraft home"
+        >
           <LogoMark />
           <span className="text-[15px] font-medium tracking-tight text-content">
             Sys<span className="text-brass">Craft</span>
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-1 lg:flex" aria-label="Primary">
-          {PRIMARY_LINKS.map((link) => {
-            const active = isActive(pathname, link.href);
-            return (
-              <Link
-                key={link.href}
-                href={link.href}
-                aria-current={active ? "page" : undefined}
-                className={`rounded-md px-2.5 py-1.5 text-[12.5px] transition-colors ${
-                  active ? "text-content" : "text-content-tertiary hover:text-content"
-                }`}
-              >
-                {link.label}
-              </Link>
-            );
-          })}
-          <Link
-            href="/encyclopedia"
-            aria-current={isActive(pathname, "/encyclopedia") ? "page" : undefined}
-            className={`rounded-md px-2.5 py-1.5 text-[12.5px] transition-colors ${
-              isActive(pathname, "/encyclopedia") ? "text-content" : "text-content-tertiary hover:text-content"
-            }`}
-          >
-            Library
-          </Link>
+        <nav className="mx-auto hidden items-center gap-0.5 lg:flex" aria-label="Primary">
+          <PrimaryLink href="/paths" label="Paths" pathname={pathname} layoutId="site-nav-active-desktop" />
+          <LabsAnchor active={labsActive} indicatorLayoutId="site-nav-active-desktop" />
+          <PrimaryLink href="/canvas" label="Canvas" pathname={pathname} layoutId="site-nav-active-desktop" />
+          <PrimaryLink href="/security" label="Security" pathname={pathname} layoutId="site-nav-active-desktop" />
+          <ExplorePopover
+            active={isExploreRoute(pathname)}
+            indicatorLayoutId="site-nav-active-desktop"
+            align="right"
+          />
         </nav>
 
-        <div className="hidden items-center gap-4 lg:flex">
-          <Link
-            href="/canvas"
-            className="group inline-flex items-center gap-1.5 text-[12.5px] font-medium text-content-secondary transition-colors hover:text-brass"
-          >
-            Open canvas
-            <ArrowRight size={14} className="transition-transform group-hover:translate-x-0.5" />
-          </Link>
-        </div>
+        {/* Balances the logo so the five anchors read as a centred group. */}
+        <div className="hidden w-9 shrink-0 lg:block" aria-hidden="true" />
 
         <button
           type="button"
+          ref={menuButtonRef}
           onClick={() => setMenuState({ pathname, open: !menuOpen })}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-line/70 text-content-secondary transition-colors hover:border-brass/50 hover:text-content lg:hidden"
+          className="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-line/70 text-content-secondary transition-colors hover:border-brass/50 hover:text-content lg:hidden"
           aria-label={menuOpen ? "Close menu" : "Open menu"}
           aria-expanded={menuOpen}
           aria-controls="site-menu-panel"
@@ -123,49 +205,88 @@ export function SiteHeader() {
         <nav
           id="site-menu-panel"
           aria-label="Site menu"
-          className="max-h-[calc(100dvh-3.5rem)] overflow-y-auto border-t border-line/60 bg-ink/95 px-6 pb-7 pt-5 backdrop-blur-xl lg:hidden"
+          className="max-h-[calc(100dvh-3.5rem)] overflow-y-auto border-t border-line/70 bg-ink/95 px-6 pb-7 pt-5 backdrop-blur-xl lg:hidden"
         >
-          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-content-tertiary">Explore</p>
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-content-tertiary">Navigate</p>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            {PRIMARY_LINKS.map((link) => (
-              <Link
-                key={link.href}
-                href={link.href}
-                className={`rounded-lg border px-3 py-2.5 text-[13px] transition-colors ${
-                  isActive(pathname, link.href)
-                    ? "border-brass/40 text-content"
-                    : "border-line/60 text-content-secondary hover:border-line-strong hover:text-content"
-                }`}
-              >
-                {link.label}
-              </Link>
-            ))}
+            <PrimaryLink
+              href="/paths"
+              label="Paths"
+              pathname={pathname}
+              layoutId="site-nav-active-mobile"
+              mobile
+              onNavigate={closeMenuOnNavigate}
+            />
+            <LabsAnchor
+              inline
+              active={labsActive}
+              indicatorLayoutId="site-nav-active-mobile"
+              triggerClassName={MOBILE_TRIGGER}
+              onNavigate={closeMenuOnNavigate}
+            />
+            <PrimaryLink
+              href="/canvas"
+              label="Canvas"
+              pathname={pathname}
+              layoutId="site-nav-active-mobile"
+              mobile
+              onNavigate={closeMenuOnNavigate}
+            />
+            <PrimaryLink
+              href="/security"
+              label="Security"
+              pathname={pathname}
+              layoutId="site-nav-active-mobile"
+              mobile
+              onNavigate={closeMenuOnNavigate}
+            />
+            <div className="col-span-2">
+              <ExplorePopover
+                inline
+                active={isExploreRoute(pathname)}
+                indicatorLayoutId="site-nav-active-mobile"
+                triggerClassName={MOBILE_TRIGGER}
+                onNavigate={closeMenuOnNavigate}
+              />
+            </div>
           </div>
 
           <p className="mt-7 font-mono text-[10px] uppercase tracking-[0.2em] text-content-tertiary">Library</p>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            {LIBRARY_LINKS.map((link) => (
-              <Link
-                key={link.href}
-                href={link.href}
-                className={`rounded-lg border px-3 py-2.5 text-[13px] transition-colors ${
-                  isActive(pathname, link.href)
-                    ? "border-brass/40 text-content"
-                    : "border-line/60 text-content-secondary hover:border-line-strong hover:text-content"
-                }`}
-              >
-                {link.label}
-              </Link>
+            {MOBILE_LIBRARY.map((link) => (
+              <MobileLink key={link.href} link={link} pathname={pathname} onNavigate={closeMenuOnNavigate} />
+            ))}
+          </div>
+          <details className="group mt-2 rounded-lg border border-line/60">
+            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2.5 text-[13px] text-content-secondary transition-colors hover:text-content [&::-webkit-details-marker]:hidden">
+              <ChevronRight
+                size={14}
+                aria-hidden="true"
+                className="shrink-0 text-brass transition-transform group-open:rotate-90"
+              />
+              Archive
+            </summary>
+            <div className="grid grid-cols-2 gap-2 border-t border-line/60 px-3 py-2.5">
+              {MOBILE_ARCHIVE.map((link) => (
+                <MobileLink key={link.href} link={link} pathname={pathname} onNavigate={closeMenuOnNavigate} />
+              ))}
+            </div>
+          </details>
+
+          <p className="mt-7 font-mono text-[10px] uppercase tracking-[0.2em] text-content-tertiary">More</p>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {MOBILE_MORE.map((link) => (
+              <MobileLink key={link.href} link={link} pathname={pathname} onNavigate={closeMenuOnNavigate} />
             ))}
           </div>
 
-          <p className="mt-7 font-mono text-[10px] uppercase tracking-[0.2em] text-content-tertiary">Workspace</p>
           <Link
             href="/canvas"
-            className="mt-3 flex items-center justify-between rounded-lg border border-brass/40 bg-brass/[0.06] px-3 py-2.5 text-[13px] font-medium text-content transition-colors hover:bg-brass/[0.1]"
+            onClick={closeMenuOnNavigate}
+            className="mt-5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-brass"
           >
-            Open canvas
-            <ArrowRight size={14} className="text-brass" />
+            Open the canvas
+            <ArrowRight size={14} />
           </Link>
         </nav>
       )}

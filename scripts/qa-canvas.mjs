@@ -181,18 +181,23 @@ async function waitForTelemetryChange(page, baseline, timeoutMs = 10000) {
 }
 
 async function ensureRunning(page) {
-  const run = page.getByRole("button", { name: /^(Run|Pause)$/ }).first();
+  // Pausing now labels the control "Resume" (simulation state is retained), so
+  // both "Run" and "Resume" mean "not currently running".
+  const run = page.getByRole("button", { name: /^(Run|Pause|Resume)$/ }).first();
   await run.waitFor({ state: "visible", timeout: 10000 });
-  if ((await run.innerText()).trim() === "Run") await run.click();
+  const label = (await run.innerText()).trim();
+  if (label === "Run" || label === "Resume") await run.click();
   await page.waitForTimeout(250);
   return (await run.innerText()).trim() === "Pause";
 }
 
 async function ensurePaused(page) {
-  const run = page.getByRole("button", { name: /^(Run|Pause)$/ }).first();
-  if ((await run.innerText()).trim() === "Pause") await run.click();
+  const run = page.getByRole("button", { name: /^(Run|Pause|Resume)$/ }).first();
+  const before = (await run.innerText()).trim();
+  if (before === "Pause") await run.click();
   await page.waitForTimeout(350);
-  return (await run.innerText()).trim() === "Run";
+  const after = (await run.innerText()).trim();
+  return after === "Run" || after === "Resume";
 }
 
 async function runSuite(browser) {
@@ -512,7 +517,11 @@ async function runSuite(browser) {
       }
       await labPage.getByRole("button", { name: "Stages", exact: true }).click();
       await labPage.waitForTimeout(400);
-      const stageText = (await labPage.locator("aside").first().innerText()).replace(/\s+/g, " ");
+      // Phase 1 added the skill-triage card as an <aside> that mounts before
+      // the lab stage panel. Scope by the stage marker instead of element order.
+      const stageAside = labPage.locator("aside").filter({ hasText: /STAGE \d+ OF \d+/i }).first();
+      await stageAside.waitFor({ state: "visible", timeout: 10000 });
+      const stageText = (await stageAside.innerText()).replace(/\s+/g, " ");
       if (!/STAGE 1 OF 6/i.test(stageText)) throw new Error(`stage UI missing: ${stageText.slice(0, 160)}`);
       if (!/Complete stage|Pass all checks/.test(stageText)) throw new Error("stage completion control missing");
       const gradingAtBrief = await labPage.getByText(/Automated checks/).count();
@@ -526,9 +535,9 @@ async function runSuite(browser) {
         await complete.click();
         await labPage.waitForTimeout(420);
       }
-      const gradedText = (await labPage.locator("aside").first().innerText()).replace(/\s+/g, " ");
-      const gradingAtTopology = await labPage.getByText(/Automated checks/).count();
-      const verdicts = await labPage.locator("aside p").evaluateAll((nodes) =>
+      const gradedText = (await stageAside.innerText()).replace(/\s+/g, " ");
+      const gradingAtTopology = await stageAside.getByText(/Automated checks/).count();
+      const verdicts = await stageAside.locator("p").evaluateAll((nodes) =>
         nodes.filter((node) => /^[✓✗]\s/.test((node.innerText ?? "").trim())).length,
       );
       if (gradingAtTopology === 0 || verdicts === 0) {
@@ -570,7 +579,7 @@ async function runSuite(browser) {
           const box = await locator.boundingBox();
           return Boolean(box && box.x >= -1 && box.y >= -1 && box.x + box.width <= viewport.width + 1 && box.y + box.height <= viewport.height + 1);
         };
-        const runVisible = await inViewport(compactPage.getByRole("button", { name: /^(Run|Pause)$/ }).first());
+        const runVisible = await inViewport(compactPage.getByRole("button", { name: /^(Run|Pause|Resume)$/ }).first());
         const addVisible = await inViewport(compactPage.locator('button[title^="Drop the chosen primitive"]').first());
         const chaosButton = compactPage.getByRole("button", { name: "Chaos engineering menu" });
         const chaosVisible = await inViewport(chaosButton.first());

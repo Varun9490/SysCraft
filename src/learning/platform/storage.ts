@@ -1,14 +1,17 @@
-import { getLessonById } from "@/content/platform/registry";
+import { findLessonSummaryById } from "@/data/platformCatalog";
 import { LESSON_ROUTES } from "@/lib/lessonRoutes";
 import {
+  DEFAULT_MASTERY_DEPTH,
   DEFAULT_PREFS,
   emptyLearnerState,
   isLearnerState,
+  isMasteryDepth,
   LEARNER_STORAGE_KEY,
   type BreakMinutes,
   type LearningMode,
   type LearnerPrefs,
   type LearnerStateV1,
+  type MasteryDepth,
   type MasteryRecord,
   type QuizHistoryEntry,
   type ResumePointer,
@@ -197,6 +200,9 @@ function sanitizePrefs(value: unknown): LearnerPrefs {
   if (value.breakMinutes === 0 || value.breakMinutes === 15 || value.breakMinutes === 25 || value.breakMinutes === 45) {
     prefs.breakMinutes = value.breakMinutes as BreakMinutes;
   }
+  // Depth is additive. An absent or invalid value is dropped rather than
+  // written, so legacy snapshots and corrupt imports keep every other field.
+  if (isMasteryDepth(value.depth)) prefs.depth = value.depth;
   return prefs;
 }
 
@@ -306,7 +312,7 @@ function resolveLegacyLessonId(value: string): string | null {
   const fromRoute = LEGACY_LESSON_HREFS.get(value);
   if (fromRoute) return fromRoute;
   if (LEGACY_PATH_LESSON_IDS.has(value)) return value;
-  return getLessonById(value)?.id ?? null;
+  return findLessonSummaryById(value)?.id ?? null;
 }
 
 function readLegacyCompletions(storage: Storage): string[] {
@@ -448,6 +454,19 @@ export function commitLearnerState(
     reportPersistenceError(error);
     return { state: candidate, status: "error", message: persistenceMessage };
   }
+}
+
+/**
+ * Persists the mastery preference as a single field updater so completions,
+ * notes, quiz history, and FSRS cards are read from the latest snapshot before
+ * the write. Invalid depths are coerced to the documented default.
+ */
+export function setMasteryDepth(depth: MasteryDepth): LearnerPersistenceResult {
+  const nextDepth: MasteryDepth = isMasteryDepth(depth) ? depth : DEFAULT_MASTERY_DEPTH;
+  return commitLearnerState((latest) => ({
+    ...latest,
+    prefs: { ...latest.prefs, depth: nextDepth },
+  }));
 }
 
 /** Backward-compatible whole-state save; new callers should use a field updater. */

@@ -1,4 +1,5 @@
-import type { CacheResult, CdnResult, HashRing, LBResult, RateResult, ShardResult } from "./simCore";
+import type { CacheResult, CdnResult, FanoutResult, HashRing, LBResult, RateResult, ShardResult } from "./simCore";
+import { formatFanoutCount } from "./simCore";
 
 /**
  * The predict-first grading kernel: turns a live sim result into a bucketed
@@ -6,7 +7,7 @@ import type { CacheResult, CdnResult, HashRing, LBResult, RateResult, ShardResul
  * /progress accuracy is comparable across surfaces.
  */
 
-export type SimData = HashRing | LBResult | CacheResult | RateResult | ShardResult | CdnResult;
+export type SimData = HashRing | LBResult | CacheResult | RateResult | ShardResult | CdnResult | FanoutResult;
 
 export interface SimBundle {
   kind: TopicSimKind;
@@ -14,7 +15,14 @@ export interface SimBundle {
 }
 
 /** Mirrors Topic["kind"] without importing the data module (avoids cycles). */
-export type TopicSimKind = "cache" | "rate-limit" | "sharding" | "cdn" | "consistent-hashing" | "load-balancing";
+export type TopicSimKind =
+  | "cache"
+  | "rate-limit"
+  | "sharding"
+  | "cdn"
+  | "consistent-hashing"
+  | "load-balancing"
+  | "fanout";
 
 export interface BucketChoice {
   id: string;
@@ -56,6 +64,16 @@ const SKEW_THRESHOLDS: [number, number, number] = [0.2, 0.45, 0.8];
 function fmtPct(value: number): string {
   return `${Math.round(value * 100)}%`;
 }
+
+/** The fan-out metric is log10(1 + inbox writes per post) / 7, clamped to 0..1. */
+const FANOUT_THRESHOLDS: [number, number, number] = [2 / 7, 4 / 7, 6 / 7];
+
+const FANOUT_BUCKETS: BucketChoice[] = [
+  { id: "b1", label: "Under 100× writes per post" },
+  { id: "b2", label: "100× to 10k× writes per post" },
+  { id: "b3", label: "10k× to 1M× writes per post" },
+  { id: "b4", label: "1M× or more writes per post" },
+];
 
 /** Standardized per-kind specs. */
 export const PREDICTION_SPECS: Record<TopicSimKind, PredictionSpec> = {
@@ -108,6 +126,19 @@ export const PREDICTION_SPECS: Record<TopicSimKind, PredictionSpec> = {
     thresholds: [0.15, 0.4, 0.9],
     metric: (d) => Math.min(1, (d as ShardResult).imbalance / 100),
     format: fmtPct,
+  },
+  fanout: {
+    prompt: "Before it runs: how big will write amplification get for this strategy?",
+    hint: "Fan-out-on-write copies once per follower; read-assembly copies once and merges on demand. Celebrities change everything.",
+    metricLabel: "Inbox writes per post",
+    choices: FANOUT_BUCKETS,
+    thresholds: FANOUT_THRESHOLDS,
+    metric: (d) => {
+      const writes = (d as FanoutResult).writesPerPost;
+      const value = Math.log10(1 + (Number.isFinite(writes) ? Math.max(0, writes) : 0)) / 7;
+      return Math.min(1, Math.max(0, value));
+    },
+    format: (value) => `${formatFanoutCount(Math.pow(10, value * 7) - 1)}×`,
   },
   cdn: {
     prompt: "Before it runs: what share of requests never reaches the origin?",

@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "ai": "node server/opencode-ai-bridge.mjs",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "qa:ui": "node scripts/qa-ui.mjs",
     "qa:production": "node scripts/qa-production.mjs"
   },

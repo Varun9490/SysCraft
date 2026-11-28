@@ -30,6 +30,8 @@ body {
 
 @layer base {
   :root {
+    color-scheme: dark;
+
     /* Warm charcoal canvas — never pure black */
     --ink: 12 11 9;
     --surface: 20 19 16;
@@ -37,21 +39,43 @@ body {
     --surface-overlay: 44 42 35;
     --line: 44 41 34;
     --line-strong: 70 65 54;
+    --hairline: 70 65 54;
 
     /* Warm ivory text */
     --content: 238 234 227;
     --content-secondary: 168 162 150;
-    --content-tertiary: 122 116 104;
+    /* Lifted from 122 116 104 (#7A7468) so small tertiary labels clear WCAG
+       AA (>= 4.5:1) on --ink, --surface and --surface-overlay in dark mode. */
+    --content-tertiary: 152 145 130;
 
     /* Single desaturated accent — brass */
     --accent: 205 168 106;
     --accent-bright: 219 187 134;
     --accent-deep: 154 118 66;
 
-    /* Muted status */
-    --success: 132 158 108;
+    /* Focus is a token, not a hard-coded accent: one place to tune contrast. */
+    --focus: 219 187 134;
+
+    /* ---- Semantic state tokens (dark) ----
+       Deliberately distinct from brass: a warning or a breach must never be
+       confused with the product accent. Soft variants are used for tinted
+       surfaces; the base tokens carry AA text contrast on the canvas. */
+    --healthy: 132 158 108;
+    /* Soft tints are darkened so text on the *composited* soft surface still
+       clears 4.5:1 even over --surface-overlay, not just over --ink. */
+    --healthy-soft: 34 46 28;
     --warning: 200 132 78;
-    --danger: 190 95 88;
+    --warning-soft: 54 34 18;
+    --failure: 224 120 112;
+    --breach: 236 132 124;
+    --failure-soft: 64 32 30;
+    --shield: 118 150 170;
+    --shield-soft: 20 36 48;
+
+    /* Legacy aliases retained for existing call sites (literal values keep
+       rgb(var(--token) / <alpha-value>) working in every browser). */
+    --success: 132 158 108;
+    --danger: 224 120 112;
     --info: 118 150 170;
   }
 
@@ -60,10 +84,15 @@ body {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    /* Native controls (checkboxes, scrollbars, autofill) follow the active
+       scheme; brass stays the product accent without tinting state UI. */
+    color-scheme: dark;
+    accent-color: rgb(var(--accent));
   }
 
   body {
     background-color: rgb(var(--ink));
+    color: rgb(var(--content));
   }
 
   ::selection {
@@ -94,24 +123,67 @@ body {
     background-color: rgb(var(--accent-deep));
   }
 
+  /* One focus treatment for every interactive element. Outline + offset are
+     painted outside the box model, so gaining focus never shifts layout. */
   :focus-visible {
-    outline: 2px solid rgb(var(--accent) / 0.75);
+    outline: 2px solid rgb(var(--focus));
     outline-offset: 2px;
+  }
+
+  :where(a, button, [role="button"], input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid rgb(var(--focus));
+    outline-offset: 2px;
+  }
+
+  /* SVG has no outline box; let callers opt into a shadow-based ring instead. */
+  :focus-visible:not(:where(a, button, input, select, textarea, summary, [tabindex])) {
+    outline-offset: 1px;
   }
 }
 
 @layer components {
+  /* Translucent chrome. Border width is always 1px in both themes and the
+     highlight is a shadow, never an extra element — no layout shift on focus
+     or theme change. */
   .glass {
-    @apply border border-zinc-800/70 bg-zinc-950/70 backdrop-blur-xl;
+    @apply border border-line/70 bg-ink/75 backdrop-blur-xl;
+    background-clip: padding-box;
+    box-shadow: inset 0 1px 0 0 rgb(var(--content) / 0.06);
   }
 
   .glass-raised {
-    @apply border border-zinc-800/70 bg-zinc-900/60 backdrop-blur-xl;
+    @apply border border-line/70 bg-app/80 backdrop-blur-xl;
+    background-clip: padding-box;
+    box-shadow: inset 0 1px 0 0 rgb(var(--content) / 0.06);
   }
 
-  /* Warm brass gradient, never purple */
+  /* Restrained elevated surface for popovers and small floating chrome. */
+  .surface-panel {
+    @apply border border-line/70 bg-app-overlay/95 backdrop-blur-xl;
+    background-clip: padding-box;
+    box-shadow:
+      inset 0 1px 0 0 rgb(var(--content) / 0.06),
+      0 22px 50px -34px rgb(0 0 0 / 0.75);
+  }
+
+  /* Restrained elevated card surface — same 1px edge, no radius assumptions. */
+  .surface-card {
+    @apply border border-line/70 bg-app-raised/80;
+    background-clip: padding-box;
+    box-shadow: inset 0 1px 0 0 rgb(var(--content) / 0.05);
+  }
+
+  /* One-pixel structural edge — quieter than a full border, stable in both themes. */
+  .hairline-border {
+    border-width: 1px;
+    border-style: solid;
+    border-color: rgb(var(--hairline) / 0.7);
+  }
+
+  /* Warm brass gradient, never purple. Token-driven so the light theme gets
+     the deepened brass ramp instead of hard-coded pale hex values. */
   .gradient-text {
-    @apply bg-gradient-to-r from-[#e6cc9f] via-[#cda86a] to-[#9a7642] bg-clip-text text-transparent;
+    @apply bg-gradient-to-r from-brass-bright via-brass to-brass-deep bg-clip-text text-transparent;
   }
 
   .accent-text {
@@ -162,6 +234,52 @@ body {
 
   .text-pretty {
     text-wrap: pretty;
+  }
+
+  /* Fixed-advance, lining digits for live telemetry. Unlike swapping to a
+     mono family this never changes glyph width between renders, so counters
+     and badges cannot reflow as values change. */
+  .tnum {
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  /* Shadow-based focus ring for elements whose outline would be clipped
+     (SVG edges, overflow-hidden pills). Painted outside layout. */
+  .focus-ring:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px rgb(var(--surface)), 0 0 0 4px rgb(var(--focus));
+  }
+
+  /* Quiet semantic state surfaces. State colours never borrow brass. */
+  .state-healthy,
+  .state-warning,
+  .state-failure,
+  .state-shield {
+    @apply rounded-md border px-2 py-0.5 text-[11px] font-medium;
+  }
+
+  .state-healthy {
+    border-color: rgb(var(--healthy) / 0.35);
+    background-color: rgb(var(--healthy-soft) / 0.55);
+    color: rgb(var(--healthy));
+  }
+
+  .state-warning {
+    border-color: rgb(var(--warning) / 0.35);
+    background-color: rgb(var(--warning-soft) / 0.55);
+    color: rgb(var(--warning));
+  }
+
+  .state-failure {
+    border-color: rgb(var(--failure) / 0.4);
+    background-color: rgb(var(--failure-soft) / 0.6);
+    color: rgb(var(--failure));
+  }
+
+  .state-shield {
+    border-color: rgb(var(--shield) / 0.35);
+    background-color: rgb(var(--shield-soft) / 0.55);
+    color: rgb(var(--shield));
   }
 
   .dot-grid {
@@ -578,7 +696,7 @@ aside .overflow-y-auto::-webkit-scrollbar-track {
 
 .md-link:hover {
   background-size: 100% 1.5px;
-  color: #e6cc9f;
+  color: rgb(var(--accent-bright));
 }
 
 .inline-code {
@@ -786,31 +904,48 @@ html.theme-light {
   --surface-overlay: 231 223 209;
   --line: 213 203 185;
   --line-strong: 178 165 142;
+  --hairline: 178 165 142;
 
   --content: 34 30 24;
   --content-secondary: 88 80 66;
-  --content-tertiary: 126 116 98;
+  /* AA on the paper surface (>= 4.5:1) for small tertiary labels. */
+  --content-tertiary: 104 96 82;
 
-  /* Brass stays brass, deepened so it reads on paper. */
-  --accent: 138 101 48;
-  --accent-bright: 116 84 38;
-  --accent-deep: 96 70 34;
+  /* Brass stays brass, deepened so filled CTAs (text-ink on bg-brass), brass
+     labels on --surface-raised, and selected cmdk rows on --surface-overlay
+     all clear 4.5:1. ThemeBridge rewrites these inline with the selected
+     accent's equally AA-safe light variant. */
+  --accent: 124 90 42;
+  --accent-bright: 112 80 36;
+  --accent-deep: 92 66 30;
+
+  /* Deep enough to hold AA contrast on the light surface. */
+  --focus: 116 84 38;
+
+  /* Semantic states (darkened for AA on paper). */
+  --healthy: 58 104 62;
+  --healthy-soft: 226 238 224;
+  --warning: 146 84 28;
+  --warning-soft: 249 235 214;
+  --failure: 158 52 48;
+  --breach: 150 42 38;
+  --failure-soft: 250 228 226;
+  --shield: 52 92 116;
+  --shield-soft: 224 236 243;
 
   --success: 58 104 62;
-  --warning: 146 84 28;
   --danger: 158 52 48;
   --info: 52 92 116;
 
-  --platform-accent-ink: 122 88 40;
+  /* Kept as a compatibility alias; the accent itself is authoritative. */
+  --platform-accent-ink: 124 90 42;
 }
 
-html.theme-light .text-brass,
-html.theme-light .text-brass-bright {
-  color: rgb(var(--platform-accent-ink));
-}
-
+/* No fixed-colour override here: `text-brass` / `text-brass-bright` must follow
+   the chosen accent theme in both schemes. The light variants supplied by
+   applyAccentTheme already carry AA contrast. */
 html.theme-light :focus-visible {
-  outline-color: rgb(var(--platform-accent-ink));
+  outline-color: rgb(var(--focus));
 }
 
 /* The native pointer returns as soon as the custom cursor is not drawing. */

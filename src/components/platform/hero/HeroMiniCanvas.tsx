@@ -1,77 +1,61 @@
 'use client';
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
+import { Sparkline, type SparklineTone } from "@/components/ui/telemetry/Sparkline";
+import { HERO_CANVAS_LAYOUT as layout } from "./heroCanvasLayout";
+import {
+  DEFENSE_LABELS,
+  DEFENSE_ORDER,
+  HERO,
+  HERO_FORMULAS,
+  appendTelemetrySample,
+  apiCapacityFor,
+  breachedSloKeys,
+  clampFinite,
+  defensesApplied,
+  hasFault,
+  initialMachineState,
+  initialTelemetry,
+  initialTelemetryHistory,
+  initialValues,
+  isWithinSlo,
+  reduceHeroMachine,
+  stepValues,
+  targetValuesFor,
+  telemetryFromValues,
+  type HeroControls,
+  type HeroDefense,
+  type HeroFault,
+  type HeroMachineAction,
+  type HeroTelemetry,
+  type HeroTelemetryHistory,
+  type HeroValues,
+} from "./heroModel";
 
 /**
- * A classroom model, not a measurement. Every number below is a fixed teaching
- * constant, chosen so the effect of each control is predictable before a click.
+ * The SVG below is a deterministic teaching diagram, not a measurement.
+ * All transition math lives in ./heroModel.ts and is exercised by Node tests;
+ * this component only paints the model and forwards user actions to its reducer.
  */
-const BASE_ARRIVAL_RPS = 120;
-const SPIKE_MULTIPLIER = 3;
-const ATTACK_RPS = 140;
-const API_CAPACITY_RPS = 100;
-const DB_CAPACITY_RPS = 300;
-const RETRY_RATIO = 0.35;
-const MAX_RETRY_RPS = 120;
-
 const REQUEST_COUNT = 10;
 const RESPONSE_COUNT = 5;
 const ATTACK_COUNT = 4;
 
-const GOOD = "#7E9A6A";
-const WARN = "#C58F4A";
-const BAD = "#BE5F58";
-const REQUEST_COLOR = "#DBBB86";
-const RESPONSE_COLOR = "#AFC79B";
-const ATTACK_COLOR = "#CE7E78";
+const GOOD = "rgb(var(--success))";
+const WARN = "rgb(var(--warning))";
+const BAD = "rgb(var(--danger))";
+const REQUEST_COLOR = "rgb(var(--accent))";
+const RESPONSE_COLOR = "rgb(var(--success))";
+const ATTACK_COLOR = "rgb(var(--danger))";
+const MUTED = "rgb(var(--content-tertiary))";
 
-interface Controls {
-  spike: boolean;
-  kill: boolean;
-  attack: boolean;
-  shield: boolean;
-}
-
-interface Values {
-  arrival: number;
-  apiA: number;
-  apiB: number;
-  db: number;
-  blocked: number;
-  errorPct: number;
-  attack: number;
-}
-
-function targetsFor({ spike, kill, attack, shield }: Controls): Values {
-  const arrival = BASE_ARRIVAL_RPS * (spike ? SPIKE_MULTIPLIER : 1);
-  // Shielded traffic is dropped at the edge: it never reaches an API or the DB.
-  const attackLoad = attack && !shield ? ATTACK_RPS : 0;
-  const seen = arrival + attackLoad;
-  const apiA = kill ? seen : seen / 2;
-  const apiB = kill ? 0 : seen / 2;
-  // Overloaded apps retry, which is why the DB can see more than the client sent.
-  const retries = Math.min(
-    MAX_RETRY_RPS,
-    Math.max(0, apiA - API_CAPACITY_RPS) * RETRY_RATIO +
-      Math.max(0, apiB - API_CAPACITY_RPS) * RETRY_RATIO,
-  );
-  return {
-    arrival,
-    apiA,
-    apiB,
-    db: seen + retries,
-    blocked: attack && shield ? (spike ? 36 : 18) : 0,
-    errorPct:
-      attack && !shield
-        ? Math.min(92, 14 + (apiA > API_CAPACITY_RPS ? 26 : 0) + (seen + retries > DB_CAPACITY_RPS ? 26 : 0))
-        : 0,
-    attack: attackLoad,
-  };
-}
-
-const INITIAL_CONTROLS: Controls = { spike: false, kill: false, attack: false, shield: true };
-const INITIAL_VALUES = targetsFor(INITIAL_CONTROLS);
+const LOOP_STEPS = [
+  { label: "Break", detail: "introduce a fault" },
+  { label: "Inspect", detail: "read the SLOs" },
+  { label: "Apply Fix", detail: "restore capacity" },
+  { label: "Stabilize", detail: "confirm recovery" },
+] as const;
 
 /* Request lanes: the whole route, including the hop through each node. */
 const ROUTE_A =
@@ -90,12 +74,22 @@ const EDGE_LB_B = "M 224 132 H 250 C 258 132 258 170 272 170";
 const EDGE_A_DB = "M 364 74 H 410 C 426 74 426 132 446 132";
 const EDGE_B_DB = "M 364 170 H 410 C 426 170 426 132 446 132";
 
-const STEPS = ["Request", "Route", "Query", "Return"] as const;
-
 function healthColor(value: number, capacity: number): string {
   if (value > capacity) return BAD;
   if (value > capacity * 0.8) return WARN;
   return GOOD;
+}
+
+function upperTone(value: number, limit: number, warning: number): SparklineTone {
+  if (value <= limit) return "success";
+  if (value <= warning) return "warning";
+  return "danger";
+}
+
+function lowerTone(value: number, limit: number, warning: number): SparklineTone {
+  if (value >= limit) return "success";
+  if (value >= warning) return "warning";
+  return "danger";
 }
 
 function progressAtX(path: SVGPathElement, targetX: number, length: number): number {
@@ -113,17 +107,54 @@ function pulseAt(progress: number, center: number): number {
   return Math.max(0, 1 - Math.abs(progress - center) / 0.06);
 }
 
+function loopStatus(
+  stage: string,
+  withinSlo: boolean,
+): { label: string; detail: string; tone: "success" | "warning" } {
+  if (stage === "ready") {
+    return { label: "Baseline stable", detail: "Choose a fault to start the loop.", tone: "success" };
+  }
+  if (stage === "break") {
+    return { label: "Break · fault introduced", detail: "Inspect the SLOs before changing the model.", tone: "warning" };
+  }
+  if (stage === "inspect") {
+    return {
+      label: "Inspect · evidence in view",
+      detail: withinSlo
+        ? "All four signals are still within their SLO lines."
+        : "Compare all four signals with their SLO lines.",
+      tone: "warning",
+    };
+  }
+  if (stage === "apply") {
+    return {
+      label: "Apply Fix · collecting evidence",
+      detail: "Defenses are active. Wait for post-fix samples, then Stabilize.",
+      tone: "warning",
+    };
+  }
+  return {
+    label: "Stabilize · SLOs verified",
+    detail: "Recovery confirmed from post-fix samples. Reset for another pass.",
+    tone: "success",
+  };
+}
+
 export function HeroMiniCanvas() {
-  const [spike, setSpike] = useState(false);
-  const [kill, setKill] = useState(false);
-  const [attack, setAttack] = useState(false);
-  const [shield, setShield] = useState(true);
+  const [machine, dispatch] = useReducer(reduceHeroMachine, undefined, initialMachineState);
+  const [telemetry, setTelemetry] = useState<HeroTelemetry>(initialTelemetry);
+  const [history, setHistory] = useState<HeroTelemetryHistory>(initialTelemetryHistory);
+  const [metricAnnouncement, setMetricAnnouncement] = useState("");
   const reducedMotion = useReducedMotion() === true;
 
-  const controlsRef = useRef<Controls>(INITIAL_CONTROLS);
-  const valuesRef = useRef<Values>({ ...INITIAL_VALUES });
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const machineRef = useRef(machine);
+  const controlsRef = useRef<HeroControls>(machine.controls);
+  const valuesRef = useRef<HeroValues>(initialValues());
+  const historyRef = useRef<HeroTelemetryHistory>(initialTelemetryHistory());
   const phaseRef = useRef(0);
   const snapshotRef = useRef<(() => void) | null>(null);
+  const breachSignatureRef = useRef("");
 
   const routeARef = useRef<SVGPathElement | null>(null);
   const routeBRef = useRef<SVGPathElement | null>(null);
@@ -137,7 +168,6 @@ export function HeroMiniCanvas() {
   const requestPackets = useRef<Array<SVGCircleElement | null>>([]);
   const responsePackets = useRef<Array<SVGCircleElement | null>>([]);
   const attackPackets = useRef<Array<SVGCircleElement | null>>([]);
-  const steps = useRef<Array<HTMLLIElement | null>>([]);
 
   const haloClient = useRef<SVGRectElement | null>(null);
   const haloLB = useRef<SVGRectElement | null>(null);
@@ -146,13 +176,14 @@ export function HeroMiniCanvas() {
   const haloDB = useRef<SVGRectElement | null>(null);
   const haloShield = useRef<SVGRectElement | null>(null);
 
-  const arrivalText = useRef<HTMLParagraphElement | null>(null);
+  const arrivalText = useRef<SVGTextElement | null>(null);
   const apiAStat = useRef<HTMLParagraphElement | null>(null);
   const apiBStat = useRef<HTMLParagraphElement | null>(null);
   const dbStat = useRef<HTMLParagraphElement | null>(null);
   const apiANodeText = useRef<SVGTextElement | null>(null);
   const apiBNodeText = useRef<SVGTextElement | null>(null);
   const dbNodeText = useRef<SVGTextElement | null>(null);
+  const shieldNode = useRef<SVGRectElement | null>(null);
   const shieldStatus = useRef<SVGTextElement | null>(null);
   const shieldVerdict = useRef<SVGTextElement | null>(null);
   const attackVerdict = useRef<HTMLSpanElement | null>(null);
@@ -161,6 +192,44 @@ export function HeroMiniCanvas() {
   const dbBar = useRef<SVGRectElement | null>(null);
   const apiANode = useRef<SVGRectElement | null>(null);
   const dbNode = useRef<SVGRectElement | null>(null);
+
+  const send = useCallback((action: HeroMachineAction): void => {
+    const next = reduceHeroMachine(machineRef.current, action);
+    machineRef.current = next;
+    controlsRef.current = next.controls;
+    dispatch(action);
+  }, []);
+
+  /** Record a sample in both the sparkline history and the phase-aware evidence ledger. */
+  const publishSample = useCallback((sample: HeroTelemetry): void => {
+    const next = appendTelemetrySample(historyRef.current, sample);
+    historyRef.current = next;
+    setHistory(next);
+    setTelemetry(sample);
+    send({ type: "RECORD_SAMPLE", sample });
+
+    const breaches = breachedSloKeys(sample);
+    const signature = breaches.join(",");
+    if (signature !== breachSignatureRef.current) {
+      breachSignatureRef.current = signature;
+      setMetricAnnouncement(
+        breaches.length === 0
+          ? `All four signals are within SLO. Serving ${Math.round(sample.servedRps)} requests per second.`
+          : `SLO change: ${breaches.join(", ")} outside target. p50 ${Math.round(sample.p50Latency)} milliseconds, p99 ${Math.round(sample.p99Latency)} milliseconds, errors ${sample.errorPct.toFixed(1)} percent, ${Math.round(sample.servedRps)} requests per second.`,
+      );
+    }
+  }, [send]);
+
+  /** Reduced-motion and Reset paths jump straight to the deterministic target. */
+  const applyStaticValues = useCallback(
+    (values: HeroValues): void => {
+      if (!reducedMotion) return;
+      valuesRef.current = { ...values };
+      publishSample(telemetryFromValues(values));
+      snapshotRef.current?.();
+    },
+    [publishSample, reducedMotion],
+  );
 
   useEffect(() => {
     const routeA = routeARef.current;
@@ -200,14 +269,26 @@ export function HeroMiniCanvas() {
       element.setAttribute(key, value);
     };
 
-    const place = (dot: SVGCircleElement | null, path: SVGPathElement, total: number, progress: number): void => {
+    const place = (
+      dot: SVGCircleElement | null,
+      path: SVGPathElement,
+      total: number,
+      progress: number,
+    ): void => {
       if (!dot) return;
-      const point = path.getPointAtLength(total * Math.min(1, Math.max(0, progress)));
+      const point = path.getPointAtLength(total * clampFinite(progress, 0, 1));
       dot.setAttribute("cx", point.x.toFixed(2));
       dot.setAttribute("cy", point.y.toFixed(2));
     };
 
-    const paintHalos = (client: number, lb: number, a: number, b: number, db: number, shieldPulse: number): void => {
+    const paintHalos = (
+      client: number,
+      lb: number,
+      a: number,
+      b: number,
+      db: number,
+      shieldPulse: number,
+    ): void => {
       const halo = (element: SVGRectElement | null, level: number): void => {
         if (!element) return;
         element.setAttribute("opacity", (0.08 + level * 0.62).toFixed(2));
@@ -221,148 +302,180 @@ export function HeroMiniCanvas() {
       halo(haloShield.current, shieldPulse);
     };
 
-    const paint = (values: Values, controls: Controls): void => {
+    const paint = (values: HeroValues, currentControls: HeroControls): void => {
       const arrival = Math.round(values.arrival);
       const apiALoad = Math.round(values.apiA);
       const apiBLoad = Math.round(values.apiB);
       const dbLoad = Math.round(values.db);
-      const overA = values.apiA > API_CAPACITY_RPS;
-      const overB = !controls.kill && values.apiB > API_CAPACITY_RPS;
-      const overDb = values.db > DB_CAPACITY_RPS;
+      const capacity = apiCapacityFor(currentControls);
+      const apiBDown = currentControls.kill && !currentControls.failover;
+      const overA = values.apiA > capacity;
+      const overB = !apiBDown && values.apiB > capacity;
+      const overDb = values.db > HERO.DB_CAPACITY_RPS;
 
       setText(arrivalText.current, `${arrival} req/s`);
-      if (arrivalText.current) arrivalText.current.style.color = healthColor(values.arrival, DB_CAPACITY_RPS);
-      setText(apiAStat.current, `${Math.min(999, Math.round((values.apiA / API_CAPACITY_RPS) * 100))}% CPU${overA ? " · over capacity" : ""}`);
-      if (apiAStat.current) apiAStat.current.style.color = healthColor(values.apiA, API_CAPACITY_RPS);
-      setText(apiBStat.current, controls.kill ? "offline · no traffic" : `${Math.round((values.apiB / API_CAPACITY_RPS) * 100)}% CPU${overB ? " · over capacity" : ""}`);
-      if (apiBStat.current) apiBStat.current.style.color = controls.kill ? BAD : healthColor(values.apiB, API_CAPACITY_RPS);
-      setText(dbStat.current, `${overDb ? "queuing" : "healthy"} · ${dbLoad} req/s`);
-      if (dbStat.current) dbStat.current.style.color = healthColor(values.db, DB_CAPACITY_RPS);
+      setAttr(arrivalText.current, "fill", healthColor(values.arrival, HERO.DB_CAPACITY_RPS));
+      setText(
+        apiAStat.current,
+        `${clampFinite(Math.round((values.apiA / capacity) * 100), 0, 999)}% CPU${currentControls.autoscaling ? " · autoscaled" : ""}${overA ? " · over capacity" : ""}`,
+      );
+      if (apiAStat.current) apiAStat.current.style.color = healthColor(values.apiA, capacity);
+      setText(
+        apiBStat.current,
+        apiBDown
+          ? "offline · no traffic"
+          : currentControls.failover && currentControls.kill
+            ? "failover · traffic rebalanced"
+            : `${clampFinite(Math.round((values.apiB / capacity) * 100), 0, 999)}% CPU${overB ? " · over capacity" : ""}`,
+      );
+      if (apiBStat.current) {
+        apiBStat.current.style.color = apiBDown ? BAD : healthColor(values.apiB, capacity);
+      }
+      setText(dbStat.current, `${dbLoad} / ${Math.round(values.droppedRps)} rps`);
+      if (dbStat.current) dbStat.current.style.color = healthColor(values.db, HERO.DB_CAPACITY_RPS);
 
-      setText(apiANodeText.current, controls.kill ? "carrying all" : `${apiALoad} rps`);
-      setText(apiBNodeText.current, controls.kill ? "offline" : `${apiBLoad} rps`);
+      setText(apiANodeText.current, apiBDown ? "carrying all" : `${apiALoad} rps`);
+      setText(apiBNodeText.current, apiBDown ? "offline" : `${apiBLoad} rps`);
       setText(dbNodeText.current, overDb ? "queuing" : "healthy");
-      if (apiANodeText.current) apiANodeText.current.setAttribute("fill", overA ? "#E3A19C" : "#AFC79B");
-      if (apiBNodeText.current) apiBNodeText.current.setAttribute("fill", controls.kill ? "#E3A19C" : overB ? "#E3A19C" : "#AFC79B");
-      if (dbNodeText.current) dbNodeText.current.setAttribute("fill", overDb ? "#E7C08A" : "#AFC79B");
+      setAttr(apiANodeText.current, "fill", overA ? BAD : GOOD);
+      setAttr(apiBNodeText.current, "fill", apiBDown || overB ? BAD : GOOD);
+      setAttr(dbNodeText.current, "fill", overDb ? WARN : GOOD);
       setAttr(routeAEdgeRef.current, "stroke", overA ? BAD : REQUEST_COLOR);
-      setAttr(routeBEdgeRef.current, "stroke", controls.kill ? "#46423A" : overB ? BAD : REQUEST_COLOR);
+      setAttr(routeBEdgeRef.current, "stroke", apiBDown ? MUTED : overB ? BAD : REQUEST_COLOR);
       setAttr(responseEdgeRef.current, "stroke", overDb ? WARN : RESPONSE_COLOR);
       setAttr(apiANode.current, "stroke", overA ? BAD : WARN);
       setAttr(dbNode.current, "stroke", overDb ? WARN : GOOD);
 
-      const barWidth = (value: number, capacity: number): string =>
-        Math.min(72, Math.max(0, (value / capacity) * 72)).toFixed(1);
-      setAttr(apiBarA.current, "width", barWidth(values.apiA, API_CAPACITY_RPS));
-      setAttr(apiBarB.current, "width", barWidth(values.apiB, API_CAPACITY_RPS));
-      setAttr(dbBar.current, "width", barWidth(values.db, DB_CAPACITY_RPS));
-      setAttr(apiBarA.current, "fill", healthColor(values.apiA, API_CAPACITY_RPS));
-      setAttr(apiBarB.current, "fill", healthColor(values.apiB, API_CAPACITY_RPS));
-      setAttr(dbBar.current, "fill", healthColor(values.db, DB_CAPACITY_RPS));
+      const barWidth = (value: number, limit: number): string =>
+        clampFinite((value / limit) * 72, 0, 72).toFixed(1);
+      setAttr(apiBarA.current, "width", barWidth(values.apiA, capacity));
+      setAttr(apiBarB.current, "width", barWidth(values.apiB, capacity));
+      setAttr(dbBar.current, "width", barWidth(values.db, HERO.DB_CAPACITY_RPS));
+      setAttr(apiBarA.current, "fill", healthColor(values.apiA, capacity));
+      setAttr(apiBarB.current, "fill", healthColor(values.apiB, capacity));
+      setAttr(dbBar.current, "fill", healthColor(values.db, HERO.DB_CAPACITY_RPS));
 
-      setText(shieldStatus.current, controls.shield ? "shield · on" : "shield · off");
+      setAttr(
+        shieldNode.current,
+        "stroke",
+        currentControls.attack && !currentControls.shield ? BAD : currentControls.shield ? GOOD : MUTED,
+      );
+      setText(
+        shieldStatus.current,
+        !currentControls.attack ? "shield · standby" : currentControls.shield ? "shield · on" : "shield · off",
+      );
       setText(
         shieldVerdict.current,
-        !controls.attack ? "" : controls.shield ? "blocked at the edge" : "flood reaching API · A",
+        !currentControls.attack
+          ? values.droppedRps >= 0.5
+            ? `${Math.round(values.droppedRps)} rps dropped`
+            : "no hostile traffic"
+          : currentControls.shield
+            ? "blocked at the edge"
+            : "flood reaching API · A",
       );
       setText(
         attackVerdict.current,
-        controls.shield
-          ? `${Math.round(values.blocked)} blocked`
-          : `${Math.round(values.errorPct)}% errors`,
+        !currentControls.attack
+          ? "idle"
+          : currentControls.shield
+            ? `${Math.round(values.blocked)} req/s blocked`
+            : `${values.errorPct.toFixed(1)}% errors`,
       );
       if (attackVerdict.current) {
-        attackVerdict.current.style.color = controls.shield ? GOOD : BAD;
+        attackVerdict.current.style.color = currentControls.attack
+          ? currentControls.shield ? GOOD : BAD
+          : MUTED;
       }
     };
 
-    const paintPackets = (controls: Controls, progress: number, animate: boolean): void => {
-      const speed = controls.spike ? 0.00042 : 0.0002;
-      const responseSpeed = speed * (valuesRef.current.db > DB_CAPACITY_RPS ? 0.62 : 0.82);
+    const paintPackets = (
+      currentControls: HeroControls,
+      progress: number,
+      animate: boolean,
+    ): void => {
+      const speed = currentControls.spike ? 0.00042 : 0.0002;
+      const responseSpeed = speed * (valuesRef.current.db > HERO.DB_CAPACITY_RPS ? 0.62 : 0.82);
       let clientPulse = 0;
       let lbPulse = 0;
       let apiAPulse = 0;
       let apiBPulse = 0;
       let dbPulse = 0;
       let shieldPulse = 0;
+      const apiBDown = currentControls.kill && !currentControls.failover;
 
       requestPackets.current.forEach((dot, index) => {
         if (!dot) return;
         const viaB = index % 2 === 1;
-        if (controls.kill && viaB) {
+        if (apiBDown && viaB) {
           dot.setAttribute("opacity", "0");
           return;
         }
-        const p = animate
+        const packetProgress = animate
           ? (progress * speed + index / REQUEST_COUNT) % 1
           : 0.16 + (index / REQUEST_COUNT) * 0.68;
-        place(dot, viaB ? routeB : routeA, viaB ? lengthB : lengthA, p);
-        const fade = animate ? Math.min(1, Math.sin(Math.PI * p) * 1.8) : 0.9;
+        place(dot, viaB ? routeB : routeA, viaB ? lengthB : lengthA, packetProgress);
+        const fade = animate ? Math.min(1, Math.sin(Math.PI * packetProgress) * 1.8) : 0.9;
         dot.setAttribute("opacity", fade.toFixed(2));
-        lbPulse = Math.max(lbPulse, pulseAt(p, viaB ? lbAtB : lbAtA));
-        if (viaB) apiBPulse = Math.max(apiBPulse, pulseAt(p, apiAtB));
-        else apiAPulse = Math.max(apiAPulse, pulseAt(p, apiAtA));
-        dbPulse = Math.max(dbPulse, pulseAt(p, 0.97));
+        lbPulse = Math.max(lbPulse, pulseAt(packetProgress, viaB ? lbAtB : lbAtA));
+        if (viaB) apiBPulse = Math.max(apiBPulse, pulseAt(packetProgress, apiAtB));
+        else apiAPulse = Math.max(apiAPulse, pulseAt(packetProgress, apiAtA));
+        dbPulse = Math.max(dbPulse, pulseAt(packetProgress, 0.97));
       });
 
       responsePackets.current.forEach((dot, index) => {
         if (!dot) return;
-        const p = animate
+        const packetProgress = animate
           ? (progress * responseSpeed + index / RESPONSE_COUNT) % 1
           : 0.18 + (index / RESPONSE_COUNT) * 0.64;
-        place(dot, response, lengthResponse, p);
-        dot.setAttribute("opacity", (animate ? Math.min(1, Math.sin(Math.PI * p) * 1.8) : 0.85).toFixed(2));
-        dot.setAttribute("fill", valuesRef.current.db > DB_CAPACITY_RPS ? WARN : RESPONSE_COLOR);
-        dbPulse = Math.max(dbPulse, pulseAt(p, 0.04));
-        clientPulse = Math.max(clientPulse, pulseAt(p, 0.96));
+        place(dot, response, lengthResponse, packetProgress);
+        dot.setAttribute(
+          "opacity",
+          (animate ? Math.min(1, Math.sin(Math.PI * packetProgress) * 1.8) : 0.85).toFixed(2),
+        );
+        dot.setAttribute("fill", valuesRef.current.db > HERO.DB_CAPACITY_RPS ? WARN : RESPONSE_COLOR);
+        dbPulse = Math.max(dbPulse, pulseAt(packetProgress, 0.04));
+        clientPulse = Math.max(clientPulse, pulseAt(packetProgress, 0.96));
       });
 
       attackPackets.current.forEach((dot, index) => {
         if (!dot) return;
-        if (!controls.attack) {
+        if (!currentControls.attack) {
           dot.setAttribute("opacity", "0");
           return;
         }
         const raw = animate
-          ? (progress * (controls.spike ? 0.00058 : 0.00034) + index / ATTACK_COUNT) % 1
+          ? (progress * (currentControls.spike ? 0.00058 : 0.00034) + index / ATTACK_COUNT) % 1
           : 0.3 + (index / ATTACK_COUNT) * 0.4;
-        if (controls.shield) {
+        if (currentControls.shield) {
           // The packet stops on the near side of the shield. It never enters the path beyond it.
-          place(dot, entry, lengthEntry, animate ? Math.min(raw, 0.86) : 0.78);
+          place(dot, entry, lengthEntry, animate ? Math.min(raw, 0.86) : Math.min(raw, 0.78));
           dot.setAttribute("opacity", animate && raw > 0.86 ? "0" : "0.9");
           shieldPulse = Math.max(shieldPulse, animate ? pulseAt(raw, 0.8) : 0.45);
         } else {
           place(dot, bypass, lengthBypass, raw);
-          dot.setAttribute("opacity", (animate ? Math.min(1, Math.sin(Math.PI * raw) * 1.8) : 0.88).toFixed(2));
+          dot.setAttribute(
+            "opacity",
+            (animate ? Math.min(1, Math.sin(Math.PI * raw) * 1.8) : 0.88).toFixed(2),
+          );
           apiAPulse = Math.max(apiAPulse, pulseAt(raw, 0.96));
         }
       });
 
       paintHalos(clientPulse, lbPulse, apiAPulse, apiBPulse, dbPulse, shieldPulse);
-
-      if (animate) {
-        const lead = requestPackets.current[0];
-        // The first packet stands in for the lifecycle readout; no React state per frame.
-        const marker = lead ? Number(lead.getAttribute("cx")) : 0;
-        const active = marker < 160 ? 0 : marker < 290 ? 1 : marker < 420 ? 2 : 3;
-        steps.current.forEach((step, index) => {
-          if (!step) return;
-          const value = index === active ? "active" : "idle";
-          if (step.getAttribute("data-step-state") !== value) step.setAttribute("data-step-state", value);
-        });
-      }
     };
 
     const snapshot = (): void => {
-      const controls = controlsRef.current;
-      const target = targetsFor(controls);
-      valuesRef.current = { ...target };
-      paint(valuesRef.current, controls);
-      paintPackets(controls, 0, false);
+      const currentControls = controlsRef.current;
+      valuesRef.current = { ...targetValuesFor(currentControls) };
+      paint(valuesRef.current, currentControls);
+      paintPackets(currentControls, 0, false);
     };
     snapshotRef.current = snapshot;
 
     if (reducedMotion) {
+      valuesRef.current = { ...targetValuesFor(controlsRef.current) };
+      publishSample(telemetryFromValues(valuesRef.current));
       snapshot();
       return () => {
         snapshotRef.current = null;
@@ -370,53 +483,207 @@ export function HeroMiniCanvas() {
     }
 
     let frame = 0;
-    let last = performance.now();
+    let running = false;
+    let last = 0;
+    let lastPaint = 0;
+    let lastTelemetry = 0;
+    let inView = true;
+    let visible =
+      typeof document === "undefined" ? true : document.visibilityState !== "hidden";
+
     const tick = (now: number): void => {
-      const dt = Math.min(64, Math.max(0, now - last));
+      if (!running) return;
+      const dt = clampFinite(now - last, 0, HERO.MAX_DT_MS);
       last = now;
       phaseRef.current += dt;
-      const controls = controlsRef.current;
-      const target = targetsFor(controls);
-      const alpha = 1 - Math.exp(-dt / 210);
-      const values = valuesRef.current;
+      const currentControls = controlsRef.current;
+      valuesRef.current = stepValues(valuesRef.current, currentControls, dt);
 
-      (Object.keys(target) as Array<keyof Values>).forEach((key) => {
-        // `blocked` is a running count, not a level to interpolate toward.
-        if (key === "blocked") return;
-        values[key] += (target[key] - values[key]) * alpha;
-      });
-      if (controls.attack && controls.shield) {
-        values.blocked += (controls.spike ? 36 : 18) * (dt / 1000);
+      if (now - lastPaint >= HERO.UI_PAINT_INTERVAL_MS) {
+        paint(valuesRef.current, currentControls);
+        lastPaint = now;
       }
-      if (!controls.attack) values.blocked = 0;
-      paint(values, controls);
-      paintPackets(controls, phaseRef.current, true);
+      if (now - lastTelemetry >= HERO.TELEMETRY_SAMPLE_INTERVAL_MS) {
+        publishSample(telemetryFromValues(valuesRef.current));
+        lastTelemetry = now;
+      }
+      paintPackets(currentControls, phaseRef.current, true);
       frame = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
+
+    const start = (): void => {
+      if (running) return;
+      running = true;
+      last = performance.now();
+      lastPaint = last;
+      lastTelemetry = last;
+      frame = requestAnimationFrame(tick);
+    };
+    const stop = (): void => {
+      running = false;
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+    };
+    const evaluate = (): void => {
+      if (inView && visible) start();
+      else stop();
+    };
+
+    const observer =
+      typeof IntersectionObserver === "undefined"
+        ? null
+        : new IntersectionObserver(
+            (entries) => {
+              inView = entries.some((entry) => entry.isIntersecting);
+              evaluate();
+            },
+            { threshold: 0.01 },
+          );
+    if (observer && rootRef.current) observer.observe(rootRef.current);
+
+    const onVisibility = (): void => {
+      visible = typeof document === "undefined" || document.visibilityState !== "hidden";
+      evaluate();
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+    evaluate();
+
     return () => {
-      cancelAnimationFrame(frame);
+      stop();
+      observer?.disconnect();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
       snapshotRef.current = null;
     };
-  }, [reducedMotion]);
+  }, [publishSample, reducedMotion, send]);
 
-  useEffect(() => {
-    controlsRef.current = { spike, kill, attack, shield };
-    if (reducedMotion) snapshotRef.current?.();
-  }, [spike, kill, attack, shield, reducedMotion]);
+  /** A fault change must leave a degraded sample before Inspect can be useful. */
+  const recordImmediateTarget = (): void => {
+    const target = targetValuesFor(machineRef.current.controls);
+    if (reducedMotion) applyStaticValues(target);
+    else {
+      // The published target is authoritative immediately; starting the next
+      // frame from the old smoothed values would make the history move backward.
+      valuesRef.current = { ...target };
+      publishSample(telemetryFromValues(target));
+    }
+  };
+
+  const toggleFault = (fault: HeroFault): void => {
+    send({ type: "TOGGLE_FAULT", fault });
+    recordImmediateTarget();
+  };
+
+  const toggleDefense = (defense: HeroDefense): void => {
+    send({ type: "TOGGLE_DEFENSE", defense });
+    recordImmediateTarget();
+  };
+
+  const inspect = (): void => {
+    // Inspect the same published sample shown by the cards and sparklines,
+    // rather than unsampled in-between values from the animation loop.
+    send({ type: "INSPECT", breachCount: breachedSloKeys(telemetry).length });
+  };
+
+  const applyFix = (): void => {
+    if (!hasFault(machineRef.current.controls) || machineRef.current.stage !== "inspect") return;
+    send({ type: "APPLY_FIX" });
+    if (reducedMotion) {
+      const fixedValues = targetValuesFor(machineRef.current.controls);
+      valuesRef.current = { ...fixedValues };
+      const sample = telemetryFromValues(fixedValues);
+      // Seed only post-fix samples: the fault-phase sample was recorded on toggle.
+      publishSample(sample);
+      publishSample(sample);
+      snapshotRef.current?.();
+    }
+  };
+
+  const stabilize = (): void => {
+    send({ type: "STABILIZE" });
+  };
+
+  const resetLoop = (): void => {
+    send({ type: "RESET" });
+    valuesRef.current = initialValues();
+    phaseRef.current = 0;
+    historyRef.current = initialTelemetryHistory();
+    setHistory(historyRef.current);
+    setTelemetry(initialTelemetry());
+    breachSignatureRef.current = "";
+    setMetricAnnouncement("Demo reset. Baseline restored.");
+    snapshotRef.current?.();
+  };
+
+  const { controls, stage, verified } = machine;
+  const apiBDown = controls.kill && !controls.failover;
+  const capacity = apiCapacityFor(controls);
+  const withinSlo = isWithinSlo(telemetry);
+  const breaches = new Set(breachedSloKeys(telemetry));
+  const status = loopStatus(stage, withinSlo);
+  const activeStep =
+    stage === "break" ? 0 : stage === "inspect" ? 1 : stage === "apply" ? 2 : stage === "stabilize" ? 3 : -1;
+  const recovering = stage === "apply" || stage === "stabilize";
+  const faulted = hasFault(controls);
+  const appliedDefenses = defensesApplied(controls);
+  const evidence = machine.evidence;
+  const canInspect = faulted && stage === "break";
+  const canApplyFix = faulted && stage === "inspect";
+  const canStabilize = stage === "apply" && !verified;
 
   return (
-    <div className="rounded-2xl border border-line/70 bg-app/50 p-4 sm:p-5">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-content-tertiary">
-          Live model · request → response
-        </span>
-        <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-brass">
+    <div ref={rootRef} className={layout.shell} data-hero-canvas-state="ready">
+      <div className={layout.header}>
+        <div className={layout.headerCopy}>
+          <div className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.tone === "success" ? "bg-success" : "bg-warning"}`}
+            />
+            <p className={layout.headerStatus}>{status.label}</p>
+          </div>
+          <p className={layout.headerDetail}>{status.detail}</p>
+        </div>
+        <span className={layout.headerDisclosure}>
           Demo model, not a benchmark
         </span>
       </div>
 
-      <div className="relative overflow-hidden rounded-xl border border-line/60 bg-ink/50">
+      {/* One polite region for loop-state changes, one for SLO-threshold changes. */}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {machine.announcement}
+      </div>
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {metricAnnouncement}
+      </div>
+
+      <ol className={layout.steps} aria-label="Break, inspect, apply fix, stabilize">
+        {LOOP_STEPS.map((step, index) => {
+          const state = index === activeStep ? "active" : activeStep > index ? "complete" : "idle";
+          return (
+            <li
+              key={step.label}
+              aria-current={index === activeStep ? "step" : undefined}
+              data-state={state}
+              className={`${layout.step} transition-colors data-[state=active]:border-brass/60 data-[state=active]:bg-brass/[0.07] data-[state=complete]:border-success/30`}
+            >
+              <span
+                data-state={state}
+                className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.1em] text-content-secondary data-[state=active]:text-brass-bright data-[state=complete]:text-success"
+              >
+                <span className="tabular-nums text-content-tertiary">{String(index + 1).padStart(2, "0")}</span>
+                <span className="truncate">{step.label}</span>
+              </span>
+              <span className="mt-1 block truncate text-[9px] text-content-tertiary">{step.detail}</span>
+            </li>
+          );
+        })}
+      </ol>
+
+      <div className={layout.diagram}>
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 opacity-40 [background-image:linear-gradient(rgb(var(--line)/0.35)_1px,transparent_1px),linear-gradient(90deg,rgb(var(--line)/0.35)_1px,transparent_1px)] [background-size:28px_28px]"
@@ -425,7 +692,7 @@ export function HeroMiniCanvas() {
           viewBox="0 0 580 264"
           className="relative block w-full"
           role="img"
-          aria-label="A client request travels through a load balancer to API A or B and the database, then a response returns along the lower lane. Attack traffic is dropped at the edge shield when the shield is on."
+          aria-label={`A client request travels through a load balancer to API A or B and the database, then a response returns. ${apiBDown ? "API B is offline and API A carries all traffic." : controls.failover && controls.kill ? "Failover has restored API B and traffic is rebalanced." : "Both APIs share traffic."} ${controls.attack ? controls.shield ? "The edge shield blocks attack traffic." : "Attack traffic reaches API A." : "No attack traffic is present."}`}
         >
           {/* Edges + flow beams */}
           <g fill="none" strokeWidth="1">
@@ -435,18 +702,18 @@ export function HeroMiniCanvas() {
             <path d={EDGE_A_DB} stroke={REQUEST_COLOR} strokeOpacity="0.3" />
             <path d={EDGE_B_DB} stroke={REQUEST_COLOR} strokeOpacity="0.3" />
             <path ref={responseEdgeRef} d={RESPONSE_PATH} stroke={RESPONSE_COLOR} strokeOpacity="0.34" />
-            <path d={ATTACK_ENTRY} stroke={ATTACK_COLOR} strokeOpacity={attack ? 0.5 : 0.14} strokeDasharray="2 5" />
+            <path d={ATTACK_ENTRY} stroke={ATTACK_COLOR} strokeOpacity={controls.attack ? 0.5 : 0.14} strokeDasharray="2 5" />
             <path
               d={ATTACK_BYPASS}
               stroke={ATTACK_COLOR}
-              strokeOpacity={attack && !shield ? 0.42 : 0.08}
+              strokeOpacity={controls.attack && !controls.shield ? 0.42 : 0.08}
               strokeDasharray="2 5"
             />
-            <path d={EDGE_LB_A} stroke={REQUEST_COLOR} strokeOpacity="0.5" className="animate-dash" />
-            <path d={EDGE_LB_B} stroke={REQUEST_COLOR} strokeOpacity="0.5" className="animate-dash" />
-            <path d={EDGE_A_DB} stroke={REQUEST_COLOR} strokeOpacity="0.46" className="animate-dash" />
-            <path d={EDGE_B_DB} stroke={REQUEST_COLOR} strokeOpacity="0.46" className="animate-dash" />
-            <path d={RESPONSE_PATH} stroke={RESPONSE_COLOR} strokeOpacity="0.42" className="animate-dash" />
+            <path d={EDGE_LB_A} stroke={REQUEST_COLOR} strokeOpacity="0.5" className={reducedMotion ? undefined : "animate-dash"} />
+            <path d={EDGE_LB_B} stroke={REQUEST_COLOR} strokeOpacity="0.5" className={reducedMotion ? undefined : "animate-dash"} />
+            <path d={EDGE_A_DB} stroke={REQUEST_COLOR} strokeOpacity="0.46" className={reducedMotion ? undefined : "animate-dash"} />
+            <path d={EDGE_B_DB} stroke={REQUEST_COLOR} strokeOpacity="0.46" className={reducedMotion ? undefined : "animate-dash"} />
+            <path d={RESPONSE_PATH} stroke={RESPONSE_COLOR} strokeOpacity="0.42" className={reducedMotion ? undefined : "animate-dash"} />
           </g>
 
           {/* Invisible, continuous motion paths */}
@@ -460,7 +727,7 @@ export function HeroMiniCanvas() {
 
           {/* Arrival halos — written by the animation frame, never by React per frame */}
           <g fill="none" stroke={REQUEST_COLOR} opacity="0.08">
-            <rect ref={haloClient} x="12" y="104" width="80" height="56" rx="12" />
+            <rect ref={haloClient} x="12" y="104" width="80" height="72" rx="12" />
             <rect ref={haloLB} x="128" y="104" width="100" height="56" rx="12" />
             <rect ref={haloA} x="268" y="48" width="100" height="52" rx="12" />
             <rect ref={haloB} x="268" y="144" width="100" height="52" rx="12" />
@@ -480,20 +747,23 @@ export function HeroMiniCanvas() {
 
           {/* Nodes */}
           <g>
-            <rect x="16" y="108" width="72" height="48" rx="8" fill="#141310" stroke="#46423A" />
-            <text x="52" y="130" textAnchor="middle" fill="#EEEAE3" fontSize="11" fontFamily="ui-monospace, monospace">Client</text>
-            <text x="52" y="143" textAnchor="middle" fill="#7A7468" fontSize="8" fontFamily="ui-monospace, monospace">browser</text>
-
-            <rect x="132" y="108" width="92" height="48" rx="8" fill="#141310" stroke="#9A7642" />
-            <text x="178" y="128" textAnchor="middle" fill="#E6CC9F" fontSize="10" fontFamily="ui-monospace, monospace">Load</text>
-            <text x="178" y="141" textAnchor="middle" fill="#E6CC9F" fontSize="10" fontFamily="ui-monospace, monospace">balancer</text>
-
-            <rect ref={apiANode} x="272" y="52" width="92" height="44" rx="8" fill="#141310" stroke={WARN} />
-            <text x="318" y="70" textAnchor="middle" fill="#EEEAE3" fontSize="10" fontFamily="ui-monospace, monospace">API · A</text>
-            <text ref={apiANodeText} x="318" y="84" textAnchor="middle" fill="#AFC79B" fontSize="9" fontFamily="ui-monospace, monospace">
-              {Math.round(INITIAL_VALUES.apiA)} rps
+            <rect x="16" y="108" width="72" height="48" rx="8" fill="rgb(var(--ink))" stroke="rgb(var(--line-strong))" />
+            <text x="52" y="130" textAnchor="middle" fill="rgb(var(--content))" fontSize="11" fontFamily="ui-monospace, monospace">Client</text>
+            <text x="52" y="143" textAnchor="middle" fill={MUTED} fontSize="8" fontFamily="ui-monospace, monospace">browser</text>
+            <text ref={arrivalText} x="52" y="169" textAnchor="middle" fill={GOOD} fontSize="8" fontFamily="ui-monospace, monospace">
+              {Math.round(initialValues().arrival)} req/s
             </text>
-            <rect x="282" y="89" width="72" height="2" rx="1" fill="#2C2A23" />
+
+            <rect x="132" y="108" width="92" height="48" rx="8" fill="rgb(var(--ink))" stroke="rgb(var(--accent-deep))" />
+            <text x="178" y="128" textAnchor="middle" fill="rgb(var(--accent-bright))" fontSize="10" fontFamily="ui-monospace, monospace">Load</text>
+            <text x="178" y="141" textAnchor="middle" fill="rgb(var(--accent-bright))" fontSize="10" fontFamily="ui-monospace, monospace">balancer</text>
+
+            <rect ref={apiANode} x="272" y="52" width="92" height="44" rx="8" fill="rgb(var(--ink))" stroke={WARN} />
+            <text x="318" y="70" textAnchor="middle" fill="rgb(var(--content))" fontSize="10" fontFamily="ui-monospace, monospace">API · A</text>
+            <text ref={apiANodeText} x="318" y="84" textAnchor="middle" fill={GOOD} fontSize="9" fontFamily="ui-monospace, monospace">
+              {Math.round(initialValues().apiA)} rps
+            </text>
+            <rect x="282" y="89" width="72" height="2" rx="1" fill="rgb(var(--line-strong))" />
             <rect ref={apiBarA} x="282" y="89" width="43" height="2" rx="1" fill={GOOD} />
 
             <rect
@@ -502,31 +772,31 @@ export function HeroMiniCanvas() {
               width="92"
               height="44"
               rx="8"
-              fill="#141310"
-              stroke={kill ? BAD : WARN}
-              strokeDasharray={kill ? "3 4" : undefined}
+              fill="rgb(var(--ink))"
+              stroke={apiBDown ? BAD : WARN}
+              strokeDasharray={apiBDown ? "3 4" : undefined}
             />
-            <text x="318" y="166" textAnchor="middle" fill={kill ? "#A8A296" : "#EEEAE3"} fontSize="10" fontFamily="ui-monospace, monospace">
-              {kill ? "API · B down" : "API · B"}
+            <text x="318" y="166" textAnchor="middle" fill={apiBDown ? MUTED : "rgb(var(--content))"} fontSize="10" fontFamily="ui-monospace, monospace">
+              {apiBDown ? "API · B down" : "API · B"}
             </text>
-            <text ref={apiBNodeText} x="318" y="180" textAnchor="middle" fill="#AFC79B" fontSize="9" fontFamily="ui-monospace, monospace">
-              {Math.round(INITIAL_VALUES.apiB)} rps
+            <text ref={apiBNodeText} x="318" y="180" textAnchor="middle" fill={GOOD} fontSize="9" fontFamily="ui-monospace, monospace">
+              {Math.round(initialValues().apiB)} rps
             </text>
-            <rect x="282" y="187" width="72" height="2" rx="1" fill="#2C2A23" />
+            <rect x="282" y="187" width="72" height="2" rx="1" fill="rgb(var(--line-strong))" />
             <rect ref={apiBarB} x="282" y="187" width="43" height="2" rx="1" fill={GOOD} />
 
-            <rect ref={dbNode} x="446" y="108" width="112" height="48" rx="8" fill="#141310" stroke={GOOD} />
-            <text x="502" y="128" textAnchor="middle" fill="#EEEAE3" fontSize="10" fontFamily="ui-monospace, monospace">Database</text>
-            <text ref={dbNodeText} x="502" y="141" textAnchor="middle" fill="#AFC79B" fontSize="9" fontFamily="ui-monospace, monospace">healthy</text>
-            <rect x="458" y="149" width="72" height="2" rx="1" fill="#2C2A23" />
+            <rect ref={dbNode} x="446" y="108" width="112" height="48" rx="8" fill="rgb(var(--ink))" stroke={GOOD} />
+            <text x="502" y="128" textAnchor="middle" fill="rgb(var(--content))" fontSize="10" fontFamily="ui-monospace, monospace">Database</text>
+            <text ref={dbNodeText} x="502" y="141" textAnchor="middle" fill={GOOD} fontSize="9" fontFamily="ui-monospace, monospace">healthy</text>
+            <rect x="458" y="149" width="72" height="2" rx="1" fill="rgb(var(--line-strong))" />
             <rect ref={dbBar} x="458" y="149" width="29" height="2" rx="1" fill={GOOD} />
 
-            <rect x="150" y="50" width="92" height="30" rx="7" fill="#141310" stroke={shield ? GOOD : BAD} />
-            <text x="196" y="62" textAnchor="middle" fill="#EEEAE3" fontSize="9" fontFamily="ui-monospace, monospace">edge shield</text>
-            <text ref={shieldStatus} x="196" y="74" textAnchor="middle" fill={shield ? "#AFC79B" : "#E3A19C"} fontSize="8" fontFamily="ui-monospace, monospace">
-              shield · on
+            <rect ref={shieldNode} x="150" y="50" width="92" height="30" rx="7" fill="rgb(var(--ink))" stroke={MUTED} />
+            <text x="196" y="62" textAnchor="middle" fill="rgb(var(--content))" fontSize="9" fontFamily="ui-monospace, monospace">edge shield</text>
+            <text ref={shieldStatus} x="196" y="74" textAnchor="middle" fill={GOOD} fontSize="8" fontFamily="ui-monospace, monospace">
+              shield · standby
             </text>
-            <text x="196" y="14" textAnchor="middle" fill={attack ? "#E3A19C" : "#7A7468"} fontSize="9" fontFamily="ui-monospace, monospace">
+            <text x="196" y="14" textAnchor="middle" fill={controls.attack ? BAD : MUTED} fontSize="9" fontFamily="ui-monospace, monospace">
               untrusted flood
             </text>
             <text ref={shieldVerdict} x="318" y="100" textAnchor="middle" fill={GOOD} fontSize="8" fontFamily="ui-monospace, monospace" />
@@ -574,95 +844,225 @@ export function HeroMiniCanvas() {
         </svg>
       </div>
 
-      <ol className="mt-3 grid grid-cols-4 gap-2" aria-label="Packet lifecycle">
-        {STEPS.map((step, index) => (
-          <li
-            key={step}
-            ref={(element) => { steps.current[index] = element; }}
-            data-step-state={index === 0 ? "active" : "idle"}
-            className="flex items-center gap-1.5 border-t border-line/70 pt-2 font-mono text-[9px] uppercase tracking-[0.1em] text-content-tertiary transition-colors duration-300 data-[step-state=active]:border-brass data-[step-state=active]:text-brass-bright"
-          >
-            <span className="tabular-nums">{String(index + 1).padStart(2, "0")}</span>
-            <span className="truncate">{step}</span>
-          </li>
-        ))}
-      </ol>
-
-      <div className="mt-3 grid grid-cols-2 gap-3 border-t border-line/60 pt-4 sm:grid-cols-4">
-        <div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-content-tertiary">Client sends</p>
-          <p ref={arrivalText} className="mt-1 font-mono text-[13px] tabular-nums text-success">120 req/s</p>
+      <div className={layout.telemetry}>
+        <div className={layout.telemetryCard}>
+          <Sparkline
+            label="p50 latency"
+            displayValue={`${Math.round(telemetry.p50Latency)} ms`}
+            values={history.p50Latency}
+            max={HERO.MAX_P50_MS}
+            threshold={HERO.SLO.p50Latency}
+            sloLabel="SLO at or below 80 ms"
+            withinSlo={!breaches.has("p50Latency")}
+            tone={upperTone(telemetry.p50Latency, HERO.SLO.p50Latency, HERO.SLO.p50Latency * 2)}
+          />
         </div>
-        <div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-content-tertiary">API · A load</p>
-          <p ref={apiAStat} className="mt-1 font-mono text-[13px] tabular-nums text-success">60% CPU</p>
+        <div className={layout.telemetryCard}>
+          <Sparkline
+            label="p99 latency"
+            displayValue={`${Math.round(telemetry.p99Latency)} ms`}
+            values={history.p99Latency}
+            max={HERO.MAX_P99_MS}
+            threshold={HERO.SLO.p99Latency}
+            sloLabel="SLO at or below 250 ms"
+            withinSlo={!breaches.has("p99Latency")}
+            tone={upperTone(telemetry.p99Latency, HERO.SLO.p99Latency, HERO.SLO.p99Latency * 2)}
+          />
         </div>
-        <div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-content-tertiary">API · B load</p>
-          <p ref={apiBStat} className="mt-1 font-mono text-[13px] tabular-nums text-success">60% CPU</p>
+        <div className={layout.telemetryCard}>
+          <Sparkline
+            label="error %"
+            displayValue={`${telemetry.errorPct.toFixed(1)}%`}
+            values={history.errorPct}
+            max={100}
+            threshold={HERO.SLO.errorPct}
+            sloLabel="SLO at or below 1 percent"
+            withinSlo={!breaches.has("errorPct")}
+            tone={upperTone(telemetry.errorPct, HERO.SLO.errorPct, HERO.SLO.errorPct * 10)}
+          />
         </div>
-        <div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-content-tertiary">DB sees · retries in</p>
-          <p ref={dbStat} className="mt-1 font-mono text-[13px] tabular-nums text-success">healthy · 120 req/s</p>
+        <div className={layout.telemetryCard}>
+          <Sparkline
+            label="RPS"
+            displayValue={`${Math.round(telemetry.servedRps)} rps`}
+            values={history.servedRps}
+            max={500}
+            threshold={HERO.SLO.servedRps}
+            sloLabel="SLO at or above 100 requests per second"
+            withinSlo={!breaches.has("servedRps")}
+            tone={lowerTone(telemetry.servedRps, HERO.SLO.servedRps, HERO.SLO.servedRps * 0.7)}
+          />
         </div>
       </div>
 
-      {attack && (
-        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-line/60 bg-app-raised/40 px-3 py-2.5">
-          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-content-tertiary">Edge shield</span>
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-content-secondary">
-            <input
-              type="checkbox"
-              checked={shield}
-              onChange={(event) => setShield(event.target.checked)}
-              className="h-3.5 w-3.5 accent-brass"
-            />
-            {shield ? "on — dropping at the edge" : "off — reaching the API"}
-          </label>
-          <span ref={attackVerdict} className="ml-auto font-mono text-[11px] tabular-nums text-success">
-            0 blocked
+      <div className={layout.stats}>
+        <div className="min-w-0">
+          <p className={layout.statLabel}>API · A load</p>
+          <p ref={apiAStat} className={`${layout.statValue} text-success`}>60% CPU</p>
+        </div>
+        <div className="min-w-0">
+          <p className={layout.statLabel}>API · B load</p>
+          <p ref={apiBStat} className={`${layout.statValue} text-success`}>60% CPU</p>
+        </div>
+        <div className="min-w-0">
+          <p className={layout.statLabel}>DB sees / dropped</p>
+          <p ref={dbStat} className={`${layout.statValue} text-success`} title="Database requests per second / offered requests dropped or failed">120 / 0 rps</p>
+        </div>
+        <div className="min-w-0">
+          <p className={layout.statLabel}>SLO state</p>
+          <p className={`${layout.statValue} ${withinSlo ? "text-success" : "text-danger"}`}>
+            {withinSlo ? "within target" : "breached"}
+          </p>
+        </div>
+      </div>
+
+      <div className={layout.shield}>
+        <span className={layout.shieldLabel} title="Edge shield">Edge shield</span>
+        <label className={`${layout.shieldControl} ${controls.attack ? "cursor-pointer text-content-secondary" : "cursor-not-allowed text-content-tertiary"}`}>
+          <input
+            type="checkbox"
+            checked={controls.shield}
+            disabled={!controls.attack || recovering}
+            onChange={() => toggleDefense("shield")}
+            className="h-3.5 w-3.5 shrink-0 accent-brass disabled:cursor-not-allowed"
+          />
+          <span className={layout.shieldControlText}>
+            {!controls.attack ? "standby — no hostile traffic" : controls.shield ? "on — dropping at the edge" : "off — reaching the API"}
           </span>
-        </div>
-      )}
-
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => setSpike((value) => !value)}
-          aria-pressed={spike}
-          className={`rounded-full border px-3.5 py-2 text-[12px] font-medium transition-colors ${
-            spike
-              ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
-              : "border-line-strong bg-app-raised/50 text-content-secondary hover:border-brass/50 hover:text-content"
-          }`}
-        >
-          Spike traffic 3×
-        </button>
-        <button
-          type="button"
-          onClick={() => setKill((value) => !value)}
-          aria-pressed={kill}
-          className={`rounded-full border px-3.5 py-2 text-[12px] font-medium transition-colors ${
-            kill
-              ? "border-rose-500/50 bg-rose-500/10 text-rose-300"
-              : "border-line-strong bg-app-raised/50 text-content-secondary hover:border-brass/50 hover:text-content"
-          }`}
-        >
-          Kill an API node
-        </button>
-        <button
-          type="button"
-          onClick={() => setAttack((value) => !value)}
-          aria-pressed={attack}
-          className={`rounded-full border px-3.5 py-2 text-[12px] font-medium transition-colors ${
-            attack
-              ? "border-rose-500/50 bg-rose-500/10 text-rose-300"
-              : "border-line-strong bg-app-raised/50 text-content-secondary hover:border-brass/50 hover:text-content"
-          }`}
-        >
-          Simulate attack
-        </button>
+        </label>
+        <span ref={attackVerdict} className={layout.shieldVerdict}>
+          idle
+        </span>
       </div>
+
+      <div className={layout.defenses}>
+        <span className={layout.defenseLabel}>Defenses applied</span>
+        {DEFENSE_ORDER.map((defense, index) => {
+          const on = appliedDefenses.includes(defense);
+          return (
+            <span
+              key={defense}
+              data-on={on}
+              className={`${layout.defenseChip} ${layout.defenseChipWidths[index]} transition-colors data-[on=true]:border-success/40 data-[on=true]:bg-success/10 data-[on=true]:text-success data-[on=false]:border-line/60 data-[on=false]:text-content-tertiary`}
+            >
+              {on ? "✓ " : "○ "}{DEFENSE_LABELS[defense]}
+            </span>
+          );
+        })}
+      </div>
+
+      <p className={layout.evidence}>
+        Recovery evidence: {evidence.degradedSamples} degraded sample{evidence.degradedSamples === 1 ? "" : "s"} after fault ·{" "}
+        {evidence.consecutivePostFixInSlo}/{HERO.STABLE_SAMPLE_REQUIRED} consecutive in-SLO samples after Apply Fix
+      </p>
+
+      <div className={layout.controls}>
+        <div className={layout.faults}>
+          <button
+            type="button"
+            onClick={() => toggleFault("spike")}
+            disabled={recovering}
+            aria-pressed={controls.spike}
+            className={`${layout.faultButton} rounded-full border px-3.5 py-2 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              controls.spike
+                ? "border-warning/50 bg-warning/10 text-warning"
+                : "border-line-strong bg-app-raised/50 text-content-secondary hover:border-brass/50 hover:text-content"
+            }`}
+          >
+            Spike traffic 3×
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleFault("kill")}
+            disabled={recovering}
+            aria-pressed={controls.kill}
+            className={`${layout.faultButton} rounded-full border px-3.5 py-2 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              controls.kill
+                ? "border-danger/50 bg-danger/10 text-danger"
+                : "border-line-strong bg-app-raised/50 text-content-secondary hover:border-brass/50 hover:text-content"
+            }`}
+          >
+            Kill an API node
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleFault("attack")}
+            disabled={recovering}
+            aria-pressed={controls.attack}
+            className={`${layout.faultButton} rounded-full border px-3.5 py-2 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              controls.attack
+                ? "border-danger/50 bg-danger/10 text-danger"
+                : "border-line-strong bg-app-raised/50 text-content-secondary hover:border-brass/50 hover:text-content"
+            }`}
+          >
+            Simulate attack
+          </button>
+        </div>
+        <div className={layout.actions}>
+          <button
+            type="button"
+            onClick={inspect}
+            disabled={!canInspect}
+            className={`${layout.actionButton} rounded-full border border-line-strong bg-app-raised/40 px-3.5 py-2 text-[11px] font-medium text-content-secondary transition-colors hover:border-brass/50 hover:text-content disabled:cursor-not-allowed disabled:opacity-40`}
+          >
+            Inspect
+          </button>
+          <button
+            type="button"
+            onClick={applyFix}
+            disabled={!canApplyFix}
+            className={`${layout.actionButton} rounded-full bg-brass px-4 py-2 text-[11px] font-semibold text-ink transition-colors hover:bg-brass-bright disabled:cursor-not-allowed disabled:opacity-50`}
+          >
+            {stage === "apply" ? "Applying fix…" : "Apply Fix"}
+          </button>
+          <button
+            type="button"
+            onClick={stabilize}
+            disabled={!canStabilize}
+            aria-pressed={verified}
+            className={`${layout.actionButton} rounded-full border px-3.5 py-2 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              verified
+                ? "border-success/50 bg-success/10 text-success"
+                : "border-line-strong bg-app-raised/40 text-content-secondary hover:border-brass/50 hover:text-content"
+            }`}
+          >
+            {verified ? "SLOs verified" : "Stabilize"}
+          </button>
+          <button
+            type="button"
+            onClick={resetLoop}
+            className={`${layout.resetAction} inline-flex items-center gap-1.5 rounded-full px-3 py-2 font-mono text-[10px] uppercase tracking-[0.1em] text-content-tertiary transition-colors hover:bg-app-raised/50 hover:text-content`}
+          >
+            <span aria-hidden="true">↺</span>
+            Reset
+          </button>
+        </div>
+      </div>
+
+      <details className={layout.disclosure}>
+        <summary className={`${layout.disclosureSummary} cursor-pointer`}>
+          Inspect the model · deterministic formulas
+        </summary>
+        <div className="border-t border-line/50 px-3 py-2.5">
+          <p className="mb-2 text-[10px] leading-relaxed text-content-tertiary">
+            Demo model, not a benchmark. No randomness, no network, no measurements — every value below
+            follows a fixed formula and a 210 ms smoothing constant.
+          </p>
+          <dl className="grid gap-x-5 gap-y-1.5 sm:grid-cols-2">
+            {HERO_FORMULAS.map((formula) => (
+              <div key={formula.id} className="min-w-0">
+                <dt className="truncate text-[10px] text-content-secondary">{formula.label}</dt>
+                <dd className="truncate font-mono text-[10px] tabular-nums text-brass" title={formula.expression}>
+                  {formula.expression}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-2 font-mono text-[9px] tabular-nums text-content-tertiary">
+            Capacity per API: {capacity} rps · DB capacity: {HERO.DB_CAPACITY_RPS} rps · history window: {HERO.HISTORY_LENGTH} samples
+          </p>
+        </div>
+      </details>
     </div>
   );
 }

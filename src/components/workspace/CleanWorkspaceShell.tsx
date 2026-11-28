@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Command } from "cmdk";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
@@ -30,6 +29,7 @@ import {
   Volume2,
   VolumeX,
   Waves,
+  Zap,
 } from "@/components/ui/icons";
 import { SysCraftCanvas } from "@/components/canvas/SysCraftCanvas";
 import { ConnectionInspector } from "@/components/canvas/ConnectionInspector";
@@ -40,6 +40,16 @@ import { InternalSimModal } from "@/components/canvas/InternalSimModal";
 import { NodeInspector } from "@/components/canvas/NodeInspector";
 import { RoomSession } from "@/components/room/RoomSession";
 import { IncidentArena } from "@/components/games/IncidentArena";
+import {
+  CANVAS_ACTION_EVENT,
+  CANVAS_ACTION_PARAM,
+  CANVAS_ADD_EVENT,
+  parseCanvasActionFromSearch,
+  parseCanvasActionId,
+  parseCanvasPanelAction,
+  type CanvasActionId,
+  type CanvasPanelId,
+} from "@/components/platform/shell/canvasActions";
 import { LogoMark } from "@/components/nav/SiteHeader";
 import { BlueprintsPanel } from "@/components/shell/BlueprintsPanel";
 import { ResourcesPanel } from "@/components/shell/ResourcesPanel";
@@ -47,6 +57,7 @@ import { SoundBridge } from "@/components/shell/SoundBridge";
 import { IaCExportModal } from "@/components/studio/IaCExportModal";
 import { ThreatModelPanel } from "@/components/studio/ThreatModelPanel";
 import { CustomResourceStudio } from "@/components/studio/CustomResourceStudio";
+import { PacketXRayDrawer } from "@/components/telemetry/PacketXRayDrawer";
 import { PostMortemModal } from "@/components/telemetry/PostMortemModal";
 import { TelemetryDrawer } from "@/components/telemetry/TelemetryDrawer";
 import { TimeTravelScrubber } from "@/components/telemetry/TimeTravelScrubber";
@@ -55,23 +66,24 @@ import { DesignWorkbench } from "@/components/workbench/DesignWorkbench";
 import { BLUEPRINTS } from "@/data/blueprints";
 import { CONTENT_COUNTS } from "@/data/contentManifest";
 import { ENCYCLOPEDIA_MODULES } from "@/data/encyclopediaData";
-import { SEED_RESOURCES } from "@/data/seedResources";
 import { isSoundEnabled, playToggle, setSoundEnabled } from "@/engine/soundEngine";
 import { useCanvasStore } from "@/store/useCanvasStore";
 import { useSimStore } from "@/store/useSimStore";
 
-type PanelId =
-  | "workbench"
-  | "telemetry"
-  | "traces"
-  | "postmortem"
-  | "iac"
-  | "studio"
-  | "arena"
-  | "sims"
-  | "costs";
+type PanelId = CanvasPanelId;
 
 type TabId = "resources" | "blueprints" | "learn" | "tools";
+
+/** A user-initiated canvas request that may need to wait for topology restore. */
+type PendingCanvasRequest =
+  | { kind: "action"; id: CanvasActionId }
+  | { kind: "add"; ids: string[] };
+
+/** Open the one global palette mounted by the root layout. */
+function openGlobalSearch(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("syscraft:open-search"));
+}
 
 const DIFFICULTY_TONE: Record<string, string> = {
   foundations: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
@@ -93,11 +105,35 @@ function slugifySceneName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "untitled";
 }
 
+/** Read-only /s link, mirroring the canvas toolbar's Share action. */
+function copyShareLink(): void {
+  if (typeof window === "undefined") return;
+  const payload = useCanvasStore.getState().serializeScene();
+  if (!payload) return;
+  const url = `${window.location.origin}/s#${payload}`;
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(url).then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+}
+
+/** API-ish primitives that make a sensible default target for "Kill API Node". */
+const API_NODE_RESOURCE_IDS = new Set([
+  "api_gateway",
+  "rest_service",
+  "serverless_function",
+  "ingress_controller",
+  "kube_ingress_gateway",
+]);
+
 function SimMetrics() {
   const running = useSimStore((s) => s.running);
-  const rps = useSimStore((s) => s.globalRps);
-  const p99 = useSimStore((s) => s.globalP99Ms);
-  const errorRate = useSimStore((s) => s.globalErrorRate);
+  const rps = useSimStore((s) => s.requestRps);
+  const p99 = useSimStore((s) => s.worstNodeP99Ms);
+  const errorRate = useSimStore((s) => s.nodeErrorRatio);
+  const requestErrorRate = useSimStore((s) => s.requestErrorRate);
   const cost = useSimStore((s) => s.totalCostPerHourUsd);
 
   const errorTone = errorRate >= 0.05 ? "text-red-400" : errorRate >= 0.01 ? "text-amber-300" : "text-emerald-300";
@@ -108,17 +144,21 @@ function SimMetrics() {
         <span className={`h-1.5 w-1.5 rounded-full ${running ? "animate-pulse bg-emerald-400" : "bg-zinc-600"}`} />
         {running ? "live" : "paused"}
       </span>
-      <span>
-        <span className="text-zinc-500">rps </span>
+      <span title="Path-aware entry requests per second">
+        <span className="text-zinc-500">req/s </span>
         {rps >= 1000 ? `${(rps / 1000).toFixed(1)}k` : rps.toFixed(0)}
       </span>
-      <span>
-        <span className="text-zinc-500">p99 </span>
+      <span title="Maximum per-node p99 — not an end-to-end request percentile">
+        <span className="text-zinc-500">worst p99 </span>
         {p99.toFixed(0)}ms
       </span>
-      <span className={errorTone}>
-        <span className="text-zinc-500">err </span>
+      <span className={errorTone} title="Arrival-weighted aggregate node error ratio">
+        <span className="text-zinc-500">node err </span>
         {(errorRate * 100).toFixed(2)}%
+      </span>
+      <span className={errorTone} title="End-to-end request error rate derived from terminal demand">
+        <span className="text-zinc-500">req err </span>
+        {(requestErrorRate * 100).toFixed(2)}%
       </span>
       <span>
         <span className="text-zinc-500">cost </span>
@@ -332,7 +372,7 @@ export default function CleanWorkspaceShell() {
   const router = useRouter();
   const [tab, setTab] = useState<TabId>("resources");
   const [panel, setPanel] = useState<PanelId | null>(null);
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [xRayOpen, setXRayOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(() =>
     typeof window === 'undefined' ? true : isSoundEnabled(),
   );
@@ -354,6 +394,243 @@ export default function CleanWorkspaceShell() {
     return window.matchMedia("(max-width: 1023px)").matches;
   });
   const selectedNodeId = useCanvasStore((s) => s.selectedNodeId);
+  // Requests that arrived before `hydrated` flipped. Replayed once the
+  // persisted topology (and any blueprint handoff) is in place.
+  const pendingRequestsRef = useRef<PendingCanvasRequest[]>([]);
+
+  /**
+   * `/canvas?action=...` executor. Everything here is a user-initiated state
+   * change through the existing stores/events — no React Flow node is ever
+   * mutated at simulation tick rate.
+   */
+  const applyCanvasAction = useCallback((id: CanvasActionId) => {
+    if (typeof window === "undefined") return;
+    const sim = useSimStore.getState();
+    const canvas = useCanvasStore.getState();
+
+    // Panel commands are registered in canvasActions too, so the global palette
+    // can open every real workspace dialog without a second command catalog.
+    const panelId = parseCanvasPanelAction(id);
+    if (panelId) {
+      setPanel(panelId);
+      return;
+    }
+
+    const ensureRunning = () => {
+      if (!useSimStore.getState().running) {
+        useSimStore.getState().startSimulation(() => useCanvasStore.getState().toGraphTopology());
+      }
+    };
+
+    switch (id) {
+      case "open-canvas":
+        // The workspace is already open; nothing else to do.
+        break;
+      case "toggle-simulation":
+        // Pause keeps queues/cache/circuits/tick; only an explicit reset tears
+        // the session down destructively.
+        if (sim.running) {
+          sim.pauseSimulation();
+        } else if (sim.started) {
+          sim.resumeSimulation();
+        } else {
+          sim.startSimulation(() => useCanvasStore.getState().toGraphTopology());
+        }
+        playToggle(!sim.running);
+        break;
+      case "reset-canvas":
+        sim.clearChaos();
+        if (sim.started) sim.stopSimulation();
+        canvas.clearCanvas();
+        break;
+      case "spike-traffic":
+        sim.setChaos({
+          active: true,
+          kind: "traffic_surge",
+          capacityPenalty: 0,
+          latencyPenaltyMs: 0,
+          targetNodeIds: [],
+          targetRegion: null,
+          startedAtTick: sim.tick,
+        });
+        ensureRunning();
+        break;
+      case "kill-api-node": {
+        const selected = canvas.selectedNodeId
+          ? canvas.nodes.find((node) => node.id === canvas.selectedNodeId)
+          : undefined;
+        const target =
+          selected ??
+          canvas.nodes.find((node) => API_NODE_RESOURCE_IDS.has(String(node.data.resourceId))) ??
+          canvas.nodes[0];
+        sim.setChaos({
+          active: true,
+          kind: "dependency_down",
+          capacityPenalty: 0.9,
+          latencyPenaltyMs: 0,
+          targetNodeIds: target ? [target.id] : [],
+          targetRegion: null,
+          startedAtTick: sim.tick,
+        });
+        ensureRunning();
+        break;
+      }
+      case "simulate-attack":
+        sim.setChaos({
+          active: true,
+          kind: "packet_loss",
+          capacityPenalty: 0.35,
+          latencyPenaltyMs: 120,
+          targetNodeIds: [],
+          targetRegion: null,
+          startedAtTick: sim.tick,
+        });
+        ensureRunning();
+        break;
+      case "clear-chaos":
+        sim.clearChaos();
+        break;
+      case "share-design":
+        copyShareLink();
+        break;
+      case "export-design":
+        downloadTextFile(
+          `syscraft-${slugifySceneName(canvas.sceneName)}.syscraft.json`,
+          canvas.exportDesignJson(),
+        );
+        break;
+      case "export-iac":
+        setPanel("iac");
+        break;
+      case "design-doctor":
+        canvas.setDoctorOpen(true);
+        break;
+      case "outline-mode":
+        canvas.setOutlineMode(true);
+        break;
+      case "auto-layout":
+        window.dispatchEvent(new CustomEvent("syscraft:auto-layout"));
+        break;
+      case "k8s-view": {
+        const candidate =
+          canvas.nodes.find((node) => node.id === canvas.selectedNodeId) ??
+          canvas.nodes.find((node) =>
+            ["rest_service", "serverless_function", "background_worker"].includes(String(node.data.resourceId)),
+          );
+        if (candidate) canvas.expandToKubernetes(candidate.id);
+        break;
+      }
+      default:
+        // Unknown actions fail safely: no state change and no throw.
+        break;
+    }
+  }, []);
+
+  const applyCanvasAdd = useCallback((ids: string[]) => {
+    if (typeof window === "undefined") return;
+    const store = useCanvasStore.getState();
+    const count = store.nodes.length;
+    ids.forEach((resourceId, index) => {
+      const offset = (count + index) % 8;
+      store.addNode(resourceId, { x: 120 + offset * 48, y: 120 + offset * 36 });
+    });
+    useCanvasStore.setState((state) => ({ fitViewNonce: state.fitViewNonce + 1 }));
+    if (!useSimStore.getState().running) {
+      useSimStore.getState().startSimulation(() => useCanvasStore.getState().toGraphTopology());
+    }
+  }, []);
+
+  const applyCanvasRequest = useCallback(
+    (request: PendingCanvasRequest) => {
+      if (request.kind === "action") applyCanvasAction(request.id);
+      else applyCanvasAdd(request.ids);
+    },
+    [applyCanvasAction, applyCanvasAdd],
+  );
+
+  /**
+   * Gate every event-dispatched canvas request on topology hydration. Before
+   * `hydrated` flips, the store is empty or about to be overwritten by the
+   * rehydrate/blueprint handoff: acting now can lose additions or let a reset
+   * be undone by a late restore. Queue and replay after hydration instead.
+   * This only runs on explicit user events — never on a simulation tick — so
+   * React Flow nodes are never mutated at tick rate.
+   */
+  const runOrQueueCanvasRequest = useCallback(
+    (request: PendingCanvasRequest) => {
+      if (typeof window === "undefined") return;
+      if (!useCanvasStore.getState().hydrated) {
+        pendingRequestsRef.current.push(request);
+        return;
+      }
+      applyCanvasRequest(request);
+    },
+    [applyCanvasRequest],
+  );
+
+  /** Replay queued requests in arrival order, once after hydration completes. */
+  const flushPendingCanvasRequests = useCallback(() => {
+    const pending = pendingRequestsRef.current;
+    pendingRequestsRef.current = [];
+    pending.forEach(applyCanvasRequest);
+  }, [applyCanvasRequest]);
+
+  const runInitialCanvasAction = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const action = parseCanvasActionFromSearch(window.location.search);
+    if (!action) return;
+    applyCanvasAction(action);
+    // Consume the command so a refresh or Back navigation cannot replay a
+    // destructive action (reset, chaos) against the restored topology.
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has(CANVAS_ACTION_PARAM)) {
+        params.delete(CANVAS_ACTION_PARAM);
+        const query = params.toString();
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+        );
+      }
+    } catch {
+      /* history unavailable — the action still ran */
+    }
+  }, [applyCanvasAction]);
+
+  // The global palette dispatches this when a canvas action is chosen while
+  // the workspace is already mounted (a same-page query push would be inert).
+  // Route it through the hydration gate like the initial ?action= request.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onAction = (event: Event) => {
+      const detail = (event as CustomEvent<{ action?: unknown }>).detail;
+      const action = parseCanvasActionId(typeof detail?.action === "string" ? detail.action : null);
+      if (action) runOrQueueCanvasRequest({ kind: "action", id: action });
+    };
+    window.addEventListener(CANVAS_ACTION_EVENT, onAction);
+    return () => window.removeEventListener(CANVAS_ACTION_EVENT, onAction);
+  }, [runOrQueueCanvasRequest]);
+
+  // The global palette also serves primitive search results. On /canvas they
+  // must add nodes in place: a same-page ?add= query would not re-run the
+  // deep-link effect in SysCraftCanvas once the workspace is already mounted.
+  // The hydration gate keeps those additions from being overwritten by the
+  // persisted topology restoring a moment later.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onAdd = (event: Event) => {
+      const detail = (event as CustomEvent<{ ids?: unknown }>).detail;
+      const raw = Array.isArray(detail?.ids) ? detail.ids : [];
+      const ids = raw.filter(
+        (id): id is string => typeof id === "string" && id.length > 0 && id.length <= 64,
+      );
+      if (ids.length === 0) return;
+      runOrQueueCanvasRequest({ kind: "add", ids });
+    };
+    window.addEventListener(CANVAS_ADD_EVENT, onAdd);
+    return () => window.removeEventListener(CANVAS_ADD_EVENT, onAdd);
+  }, [runOrQueueCanvasRequest]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -425,12 +702,20 @@ export default function CleanWorkspaceShell() {
         // link (?add=...) can drop its primitives on top of the restore
         // instead of being overwritten by it.
         useCanvasStore.getState().setHydrated(true);
+        // Run a /canvas?action=... request only after the persisted topology is
+        // restored, so "reset" cannot be undone by a late autosave rehydrate.
+        // The deep link runs first, then any palette requests that arrived
+        // during restore — that order keeps late additions from being wiped.
+        runInitialCanvasAction();
+        flushPendingCanvasRequests();
       })
       .catch(() => {
         /* corrupt storage already sanitised by migrate — start fresh */
         useCanvasStore.getState().setHydrated(true);
+        runInitialCanvasAction();
+        flushPendingCanvasRequests();
       });
-  }, []);
+  }, [runInitialCanvasAction, flushPendingCanvasRequests]);
 
   // Flush any debounced auto-save before the tab closes so trailing edits
   // (<=500ms old) survive an accidental refresh, the browser Back button,
@@ -452,16 +737,10 @@ export default function CleanWorkspaceShell() {
     if (selectedNodeId && !isCompact) setInspectorOpen(true);
   }, [selectedNodeId, isCompact]);
 
+  // Cmd/Ctrl+K belongs to the single global palette in PlatformRuntime; this
+  // listener only owns the workspace rail shortcut.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        const target = event.target as HTMLElement | null;
-        const tag = target?.tagName ?? "";
-        if (tag === "INPUT" || tag === "TEXTAREA" || target?.isContentEditable) return;
-        event.preventDefault();
-        setPaletteOpen((o) => !o);
-        return;
-      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "b") {
         const target = event.target as HTMLElement | null;
         const tag = target?.tagName ?? "";
@@ -476,16 +755,12 @@ export default function CleanWorkspaceShell() {
 
   const openPanel = (id: PanelId) => {
     setPanel((current) => (current === id ? null : id));
-    setPaletteOpen(false);
   };
 
   useEffect(() => {
     const onOpenPanel = (event: Event) => {
       const detail = (event as CustomEvent<{ panel?: PanelId }>).detail;
-      if (detail?.panel) {
-        setPanel(detail.panel);
-        setPaletteOpen(false);
-      }
+      if (detail?.panel) setPanel(detail.panel);
     };
     window.addEventListener("syscraft:open-panel", onOpenPanel);
     return () => window.removeEventListener("syscraft:open-panel", onOpenPanel);
@@ -499,14 +774,22 @@ export default function CleanWorkspaceShell() {
     const sim = useSimStore.getState();
     const willRun = !sim.running;
     if (willRun) {
-      sim.startSimulation(() => useCanvasStore.getState().toGraphTopology());
+      if (sim.started) sim.resumeSimulation();
+      else sim.startSimulation(() => useCanvasStore.getState().toGraphTopology());
     } else {
-      sim.stopSimulation();
+      // State-retaining pause: never call destructive stop from the transport.
+      sim.pauseSimulation();
     }
     playToggle(willRun);
   };
 
   const running = useSimStore((s) => s.running);
+  const started = useSimStore((s) => s.started);
+  const paused = useSimStore((s) => s.paused);
+  const speed = useSimStore((s) => s.speed);
+  const setSpeed = useSimStore((s) => s.setSpeed);
+  const scaleFactor = useSimStore((s) => s.scaleFactor);
+  const setScale = useSimStore((s) => s.setScale);
 
   const tabs: Array<{ id: TabId; label: string; Icon: typeof Activity }> = [
     { id: "resources", label: "Resources", Icon: Layers },
@@ -516,7 +799,10 @@ export default function CleanWorkspaceShell() {
   ];
 
   return (
-    <main className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
+    <main
+      data-canvas-shell=""
+      className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100"
+    >
       <SoundBridge />
 
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800/80 bg-zinc-950/90 px-3 backdrop-blur">
@@ -560,7 +846,8 @@ export default function CleanWorkspaceShell() {
 
           <button
             type="button"
-            onClick={() => setPaletteOpen(true)}
+            onClick={openGlobalSearch}
+            aria-keyshortcuts="Meta+K Control+K"
             className="hidden items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-1.5 text-[12px] text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200 lg:flex"
           >
             <Search size={13} />
@@ -580,10 +867,78 @@ export default function CleanWorkspaceShell() {
                 ? "bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
                 : "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
             }`}
-            title="Run/stop simulation [space]"
+            title="Run/pause simulation [space] — pause retains engine state"
           >
             {running ? <Pause size={14} /> : <Play size={14} />}
-            {running ? "Pause" : "Run"}
+            {running ? "Pause" : paused ? "Resume" : "Run"}
+          </button>
+
+          <div className="hidden items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/60 px-2 py-1 text-[11px] tabular-nums text-zinc-400 lg:flex" aria-label="Simulation transport">
+            <button
+              type="button"
+              onClick={() => useSimStore.getState().stepSimulation()}
+              disabled={!started}
+              title="Advance exactly one 50ms tick"
+              className="rounded px-1.5 py-0.5 font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+            >
+              Step
+            </button>
+            <span className="h-3 w-px bg-zinc-800" />
+            {([0.25, 1, 2] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setSpeed(value)}
+                aria-pressed={speed === value}
+                title={`${value}× simulation speed`}
+                className={`rounded px-1.5 py-0.5 ${
+                  speed === value ? "bg-sky-500/20 text-sky-300" : "text-zinc-400 hover:bg-zinc-800"
+                }`}
+              >
+                {value}×
+              </button>
+            ))}
+            <span className="h-3 w-px bg-zinc-800" />
+            <label className="flex items-center gap-1" title="Global load factor — carried as topology metadata, nodes are never mutated">
+              load
+              <input
+                type="range"
+                min={0.1}
+                max={5}
+                step={0.1}
+                value={scaleFactor}
+                onChange={(e) => setScale(Number(e.target.value))}
+                className="w-20"
+                aria-label="Global load factor"
+              />
+              <span className="w-7 text-right text-zinc-200">{scaleFactor.toFixed(1)}×</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => useSimStore.getState().stopSimulation()}
+              disabled={!started}
+              title="Destructive stop — clear queues, cache, circuits and tick state"
+              className="rounded px-1.5 py-0.5 text-zinc-400 hover:bg-red-500/15 hover:text-red-300 disabled:opacity-40"
+            >
+              Reset
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setXRayOpen((value) => !value);
+              useSimStore.getState().armXRay(false);
+            }}
+            title="Packet X-Ray — inspect deterministic packets and drop reasons"
+            aria-pressed={xRayOpen}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2 text-[12px] font-medium transition-colors ${
+              xRayOpen
+                ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                : "border-zinc-700 bg-zinc-900/70 text-zinc-300 hover:bg-zinc-800"
+            }`}
+          >
+            <Zap size={13} /> <span className="hidden sm:inline">X-Ray</span>
           </button>
 
           <button
@@ -767,129 +1122,24 @@ export default function CleanWorkspaceShell() {
       </div>
 
       <DesignWorkbench open={panel === "workbench"} onClose={() => setPanel(null)} />
-      <TelemetryDrawer open={panel === "telemetry"} onClose={() => setPanel(null)} />
-      <TraceWaterfallModal open={panel === "traces"} onClose={() => setPanel(null)} />
-      <PostMortemModal open={panel === "postmortem"} onClose={() => setPanel(null)} />
+      {/* Expensive telemetry/post-mortem/cost bodies are mounted only while open. */}
+      {panel === "telemetry" && <TelemetryDrawer open onClose={() => setPanel(null)} />}
+      {panel === "traces" && <TraceWaterfallModal open onClose={() => setPanel(null)} />}
+      {panel === "postmortem" && <PostMortemModal open onClose={() => setPanel(null)} />}
       <IaCExportModal open={panel === "iac"} onClose={() => setPanel(null)} />
       <CustomResourceStudio open={panel === "studio"} onClose={() => setPanel(null)} />
       <IncidentArena open={panel === "arena"} onClose={() => setPanel(null)} />
       <InternalSimModal open={panel === "sims"} onClose={() => setPanel(null)} />
-      <CostAnalysisPanel open={panel === "costs"} onClose={() => setPanel(null)} />
-
-      <Command.Dialog
-        open={paletteOpen}
-        onOpenChange={setPaletteOpen}
-        label="SysCraft command palette"
-        className="fixed left-1/2 top-24 z-50 w-full max-w-lg -translate-x-1/2 overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950 shadow-2xl"
-        overlayClassName="fixed inset-0 z-50 bg-ink/70"
-      >
-        <Command.Input
-          placeholder="Type a command or resource… (Esc to close)"
-          className="w-full border-b border-zinc-800 bg-transparent px-4 py-3 text-sm text-zinc-100 outline-none placeholder:text-zinc-500"
+      {panel === "costs" && <CostAnalysisPanel open onClose={() => setPanel(null)} />}
+      {xRayOpen && (
+        <PacketXRayDrawer
+          open
+          onClose={() => {
+            setXRayOpen(false);
+            useSimStore.getState().armXRay(false);
+          }}
         />
-        <Command.List className="max-h-80 overflow-y-auto p-2">
-          <Command.Empty className="p-3 text-xs text-zinc-500">No matching commands.</Command.Empty>
-          <Command.Group heading="Panels" className="px-2 py-1 text-[11px] uppercase tracking-wider text-zinc-500">
-            {TOOL_PANELS.map(({ id, label }) => (
-              <PaletteItem key={id} label={`Open ${label}`} onSelect={() => openPanel(id)} />
-            ))}
-            <PaletteItem label="Run / stop simulation" onSelect={toggleTransport} />
-          </Command.Group>
-          <Command.Group heading="Canvas tools" className="px-2 py-1 text-[11px] uppercase tracking-wider text-zinc-500">
-            <PaletteItem
-              label="Design Doctor — audit the architecture (14 rules)"
-              onSelect={() => {
-                useCanvasStore.getState().setDoctorOpen(true);
-                setPaletteOpen(false);
-              }}
-            />
-            <PaletteItem
-              label="Outline Mode — keyboard & screen-reader editor"
-              onSelect={() => {
-                useCanvasStore.getState().setOutlineMode(true);
-                setPaletteOpen(false);
-              }}
-            />
-            <PaletteItem
-              label="K8s View — expand selected service into pods"
-              onSelect={() => {
-                const state = useCanvasStore.getState();
-                const candidate =
-                  state.nodes.find((n) => n.id === state.selectedNodeId) ??
-                  state.nodes.find((n) => ["rest_service", "serverless_function", "background_worker"].includes(String(n.data.resourceId)));
-                if (candidate) {
-                  state.expandToKubernetes(candidate.id);
-                }
-                setPaletteOpen(false);
-              }}
-            />
-            <PaletteItem
-              label="Auto-layout canvas (dagre)"
-              onSelect={() => {
-                window.dispatchEvent(new CustomEvent("syscraft:auto-layout"));
-                setPaletteOpen(false);
-              }}
-            />
-            <PaletteItem
-              label="Export design (.syscraft.json)"
-              onSelect={() => {
-                const state = useCanvasStore.getState();
-                downloadTextFile(`syscraft-${slugifySceneName(state.sceneName)}.syscraft.json`, state.exportDesignJson());
-                setPaletteOpen(false);
-              }}
-            />
-          </Command.Group>
-          <Command.Group heading="Go to" className="px-2 py-1 text-[11px] uppercase tracking-wider text-zinc-500">
-            {[
-              ["Spaced review queue", "/practice"],
-              ["Play modes", "/play"],
-              ["Bottleneck flowchart", "/flowchart"],
-              ["Encyclopedia (wiki)", "/wiki"],
-              ["Live collaboration room", "/room"],
-              ["Progress & mastery", "/progress"],
-              ["Settings & data control", "/settings"],
-              ["AWS, Cloudflare & K8s Visualizers", "/cloud"],
-              ["Security & Live CVE Scanner", "/security"],
-              ["Architecture Plugins & Rule Studio", "/plugins"],
-              ["Enterprise L&D, ADRs & SLA Calculator", "/enterprise"],
-            ].map(([label, href]) => (
-              <PaletteItem
-                key={href}
-                label={label}
-                onSelect={() => {
-                  window.location.href = href;
-                }}
-              />
-            ))}
-          </Command.Group>
-          <Command.Group heading="Add resource" className="px-2 py-1 text-[11px] uppercase tracking-wider text-zinc-500">
-            {SEED_RESOURCES.map((r) => (
-              <PaletteItem
-                key={r.id}
-                label={`${r.name} · ${r.category}`}
-                onSelect={() => {
-                  const count = useCanvasStore.getState().nodes.length;
-                  useCanvasStore
-                    .getState()
-                    .addNode(r.id, { x: 120 + (count % 8) * 48, y: 120 + (count % 8) * 36 }, r.name);
-                  setPaletteOpen(false);
-                }}
-              />
-            ))}
-          </Command.Group>
-        </Command.List>
-      </Command.Dialog>
+      )}
     </main>
-  );
-}
-
-function PaletteItem({ label, onSelect }: { label: string; onSelect: () => void }) {
-  return (
-    <Command.Item
-      onSelect={onSelect}
-      className="cursor-pointer rounded-md px-2.5 py-1.5 text-xs text-zinc-200 data-[selected=true]:bg-zinc-800"
-    >
-      {label}
-    </Command.Item>
   );
 }

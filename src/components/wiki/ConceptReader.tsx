@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, Download, HelpCircle, ListChecks, RotateCcw, Sparkles } from '@/components/ui/icons';
 import { FocusBlurResolve, MaskRevealUp, SoftBlurIn } from '@/components/ui/reactbits/remocn';
 import { Markdown, extractHeadings } from '@/components/Markdown';
+import { MasteryDepthDial } from '@/components/learning/MasteryDepthDial';
 import { ContextualQuizCard } from '@/components/encyclopedia/ContextualQuizCard';
 import { ConceptDiagram } from '@/components/wiki/ConceptDiagram';
 import { InternalSimModal } from '@/components/canvas/InternalSimModal';
@@ -16,6 +17,9 @@ import { KeyNumberGrid } from '@/components/wiki/KeyNumberGrid';
 import type { EncyclopediaModule, Flashcard } from '@/types/encyclopedia';
 import type { MarkdownHeading } from '@/components/Markdown';
 import { useLearningStore } from '@/store/useLearningStore';
+import { MASTERY_DEPTH_META, type MasteryDepth } from '@/learning/platform/types';
+import { getConceptMasteryContent } from '@/learning/mastery/masteryContent';
+import { useMasteryDepth, useMasteryScrollAnchor } from '@/learning/mastery/useMasteryDepth';
 
 /**
  * Standardized concept page (the /wiki/[concept] template).
@@ -351,8 +355,35 @@ function RookieGuideBanner({ module, flow }: { module: EncyclopediaModule; flow:
   );
 }
 
+function ConceptDepthPanel({ module, depth }: { module: EncyclopediaModule; depth: MasteryDepth }) {
+  const mastery = useMemo(() => getConceptMasteryContent(module, depth), [module, depth]);
+
+  return (
+    <section className="wiki-reveal mt-6 rounded-2xl border border-brass/30 bg-brass/[0.04] p-5" aria-label={`${MASTERY_DEPTH_META[depth].label} depth`}>
+      <div className="flex flex-wrap items-baseline gap-2">
+        <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brass">
+          {MASTERY_DEPTH_META[depth].label} depth
+        </h2>
+        <span className="text-[11.5px] text-zinc-500">{MASTERY_DEPTH_META[depth].hint}</span>
+      </div>
+      <p className="mt-2 text-[14px] leading-relaxed text-zinc-200">{mastery.lede}</p>
+      <div className="mt-4 space-y-4">
+        {mastery.sections.map((item) => (
+          <div key={item.id}>
+            <h3 className="text-[12.5px] font-semibold text-zinc-100">{item.title}</h3>
+            <p className="mt-1 whitespace-pre-wrap text-[13px] leading-[1.75] text-zinc-300">{item.body}</p>
+            <p className="mt-1 text-[10.5px] uppercase tracking-[0.08em] text-zinc-600">Source · {item.source}</p>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function ConceptReader({ module }: { module: EncyclopediaModule }) {
   const ensureCard = useLearningStore((s) => s.ensureCard);
+  const { depth, setDepth } = useMasteryDepth();
+  useMasteryScrollAnchor(depth);
 
   const flow = useMemo<ConceptFlow | undefined>(() => CONCEPT_FLOW_MAP[module.id], [module.id]);
   const conceptDef = useMemo<ConceptDefinition | undefined>(() => CONCEPT_DEFINITION_MAP[module.id], [module.id]);
@@ -464,9 +495,17 @@ export function ConceptReader({ module }: { module: EncyclopediaModule }) {
                 <SoftBlurIn text={module.title} />
               </h1>
               <p className="mt-3 text-[15px] leading-relaxed text-zinc-300">{module.summary}</p>
+              <div className="mt-4">
+                <MasteryDepthDial
+                  id={`concept-${module.id}`}
+                  depth={depth}
+                  onChange={setDepth}
+                />
+              </div>
             </header>
 
             <RookieGuideBanner module={module} flow={flow} />
+            <ConceptDepthPanel module={module} depth={depth} />
 
             <section
               className="wiki-reveal mt-8 rounded-xl border border-brass/30 bg-brass/5 p-4"

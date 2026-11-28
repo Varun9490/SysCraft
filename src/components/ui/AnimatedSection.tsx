@@ -1,6 +1,8 @@
 'use client';
 
 import { motion, type Variants } from "framer-motion";
+import { useMotionPreferences } from "./interactive/useMotionPreferences";
+import { EASE } from "./motion";
 
 type Direction = "up" | "left" | "right" | "none";
 
@@ -11,6 +13,14 @@ const OFFSETS: Record<Direction, { x: number; y: number }> = {
   none: { x: 0, y: 0 },
 };
 
+/**
+ * Scroll reveal for landing sections.
+ *
+ * The shared motion hook reports `reducedMotion: true` on the server and during
+ * hydration, so the prerendered markup (and the no-JS view) is always a plain,
+ * fully visible `<div>`. Motion is opted into only after hydration and only
+ * when the visitor has not asked the OS to reduce it.
+ */
 export function AnimatedSection({
   children,
   className,
@@ -22,6 +32,9 @@ export function AnimatedSection({
   delay?: number;
   direction?: Direction;
 }) {
+  const { reducedMotion } = useMotionPreferences();
+  if (reducedMotion) return <div className={className}>{children}</div>;
+
   const offset = OFFSETS[direction];
   return (
     <motion.div
@@ -29,7 +42,7 @@ export function AnimatedSection({
       initial={{ opacity: 0, x: offset.x, y: offset.y }}
       whileInView={{ opacity: 1, x: 0, y: 0 }}
       viewport={{ once: true, margin: "-70px" }}
-      transition={{ duration: 0.6, delay, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.6, delay, ease: EASE }}
     >
       {children}
     </motion.div>
@@ -49,7 +62,7 @@ const itemVariants: Variants = {
   show: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.55, ease: [0.22, 1, 0.36, 1] },
+    transition: { duration: 0.55, ease: EASE },
   },
 };
 
@@ -60,6 +73,9 @@ export function StaggerContainer({
   children: React.ReactNode;
   className?: string;
 }) {
+  const { reducedMotion } = useMotionPreferences();
+  if (reducedMotion) return <div className={className}>{children}</div>;
+
   return (
     <motion.div
       className={className}
@@ -80,6 +96,9 @@ export function StaggerItem({
   children: React.ReactNode;
   className?: string;
 }) {
+  const { reducedMotion } = useMotionPreferences();
+  if (reducedMotion) return <div className={className}>{children}</div>;
+
   return (
     <motion.div className={className} variants={itemVariants}>
       {children}

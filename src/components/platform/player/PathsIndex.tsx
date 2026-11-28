@@ -1,175 +1,72 @@
 'use client';
 
 import Link from "next/link";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, BookOpen, Clock } from "@/components/ui/icons";
 import { AnimatedCounter } from "@/components/ui/interactive/AnimatedCounter";
 import { ScrollReveal } from "@/components/ui/interactive/ScrollReveal";
+import {
+  findLessonSummaryById,
+  parseResumeLessonId,
+  TRACK_SUMMARIES,
+  type TrackAccent,
+} from "@/data/platformCatalog";
 import { useLearnerPlatformStore } from "@/store/useLearnerPlatformStore";
-import type { Track } from "@/learning/platform/types";
 
 /**
- * View-only catalog for the paths index.
- *
- * `src/content/platform/registry.ts` remains the source of truth for all
- * curriculum content. This is a deliberately tiny projection of exactly the
- * fields this screen renders, so the index route no longer bundles every
- * lesson step, security practice, and quiz question just to show seven cards.
- * Keep the projection in sync when track metadata or lesson durations change.
+ * View-only projection shared with the palette, landing counters, and storage.
+ * `src/content/platform/registry.ts` remains the source of truth for the full
+ * curriculum; the index route only needs the small summary module.
  */
-type IndexTrack = {
-  readonly slug: string;
-  readonly title: string;
-  readonly summary: string;
-  readonly accent: Track["accent"];
-  readonly lessonIds: readonly string[];
-  /** Sum of the track's lesson durations. */
-  readonly minutes: number;
-};
+const PATH_CATALOG = TRACK_SUMMARIES.map((track) => ({
+  slug: track.slug,
+  title: track.title,
+  summary: track.summary,
+  accent: track.accent,
+  lessonIds: track.lessonIds,
+  minutes: track.minutes,
+  href: track.href,
+}));
 
-const PATH_CATALOG: readonly IndexTrack[] = [
-  {
-    slug: "foundations",
-    title: "System Design Foundations",
-    summary:
-      "Build a reliable service from one machine to a coordinated system. These lessons connect requests, data, caches, queues, and live connections to the capacity limits and failure modes that appear as traffic grows.",
-    accent: "emerald",
-    lessonIds: [
-      "single-server",
-      "networking-protocols",
-      "load-balancing",
-      "caching-eviction",
-      "sql-modeling",
-      "scaling-databases",
-      "rate-limiting",
-      "queues-jobs",
-      "realtime",
-    ],
-    minutes: 98,
-  },
-  {
-    slug: "distributed",
-    title: "Distributed Systems and Storage Internals",
-    summary:
-      "Learn how independent machines agree on data, distribute load, recover from failure, and preserve useful guarantees under delay. The track connects replication and consensus to sharding, storage engines, event streams, transactions, sketches, and operational measurement.",
-    accent: "indigo",
-    lessonIds: [
-      "replication-consistency",
-      "sharding-hot-keys",
-      "consistent-hashing",
-      "raft-consensus",
-      "locks-circuit-breakers",
-      "storage-engines",
-      "kafka-streaming",
-      "distributed-transactions",
-      "probabilistic-sketches",
-      "observability-slos",
-    ],
-    minutes: 119,
-  },
-  {
-    slug: "case-studies",
-    title: "Real-World HLD and LLD Case Studies",
-    summary:
-      "Twelve production-shaped design walkthroughs that move from capacity assumptions to concrete mechanisms, operational trade-offs, and defensive threat hardening.",
-    accent: "amber",
-    lessonIds: [
-      "url-shortener",
-      "chat-system",
-      "video-streaming",
-      "news-feed",
-      "ride-hailing",
-      "search-engine",
-      "metrics-alerting",
-      "lld-lru-cache",
-      "lld-rate-limiter",
-      "lld-pubsub",
-      "lld-parking-lot",
-      "lld-elevator",
-    ],
-    minutes: 173,
-  },
-  {
-    slug: "ai-engineering",
-    title: "AI Engineering",
-    summary:
-      "Build reliable model-powered products by budgeting context, grounding answers, controlling agent tools, and evaluating security behavior before release.",
-    accent: "cyan",
-    lessonIds: [
-      "tokenization",
-      "embeddings-rag",
-      "agent-loop",
-      "memory-architectures",
-      "evals-guardrails",
-      "ai-security",
-    ],
-    minutes: 72,
-  },
-  {
-    slug: "llm-inference",
-    title: "LLM Inference Engineering and Training Systems",
-    summary:
-      "Reason about transformer memory, KV-cache growth, prefill and decode behavior, quantization, serving budgets, and the training stages behind a model.",
-    accent: "rose",
-    lessonIds: [
-      "transformer-bottlenecks",
-      "kv-cache-paged-attention",
-      "prefill-decode-batching",
-      "quantization",
-      "latency-cost-budgets",
-      "pretraining-posttraining",
-    ],
-    minutes: 74,
-  },
-  {
-    slug: "ml-math",
-    title: "ML Mathematics and the Paper Decoder",
-    summary:
-      "Build geometric, probabilistic, optimization, and attention intuition, then learn to unpack unfamiliar paper equations one symbol at a time.",
-    accent: "indigo",
-    lessonIds: [
-      "linear-algebra",
-      "probability-information",
-      "backprop-optimizers",
-      "attention-scaling-laws",
-      "notation-decoder",
-    ],
-    minutes: 61,
-  },
-  {
-    slug: "backend-cloud",
-    title: "Backend, Cloud and Production Security",
-    summary:
-      "Operate concurrent services, containers, Kubernetes, and safe release systems with backpressure, isolation, autoscaling, and defense-in-depth controls.",
-    accent: "emerald",
-    lessonIds: [
-      "concurrency-event-loops",
-      "linux-docker",
-      "kubernetes",
-      "safe-deployments",
-      "appsec-zero-trust",
-    ],
-    minutes: 62,
-  },
-];
-
-const ACCENT: Record<Track["accent"], { dot: string; text: string; ring: string }> = {
-  emerald: { dot: "bg-emerald-400", text: "text-emerald-300", ring: "border-emerald-400/30" },
-  amber: { dot: "bg-amber-400", text: "text-amber-300", ring: "border-amber-400/30" },
-  rose: { dot: "bg-rose-400", text: "text-rose-300", ring: "border-rose-400/30" },
-  indigo: { dot: "bg-indigo-400", text: "text-indigo-300", ring: "border-indigo-400/30" },
-  cyan: { dot: "bg-cyan-400", text: "text-cyan-400", ring: "border-cyan-400/30" },
+/**
+ * Category colours are decorative only (dot and card hairline). The track slug
+ * is normal-size text, so it uses the theme-aware semantic token instead:
+ * `text-content-secondary` measures 6.56:1 in dark and 6.64:1 in light mode
+ * on `bg-app-raised`, clearing WCAG AA in both schemes.
+ */
+const ACCENT: Record<TrackAccent, { dot: string; ring: string }> = {
+  emerald: { dot: "bg-emerald-400", ring: "border-emerald-400/30" },
+  amber: { dot: "bg-amber-400", ring: "border-amber-400/30" },
+  rose: { dot: "bg-rose-400", ring: "border-rose-400/30" },
+  indigo: { dot: "bg-indigo-400", ring: "border-indigo-400/30" },
+  cyan: { dot: "bg-cyan-400", ring: "border-cyan-400/30" },
 };
 
 export function PathsIndex() {
   const completedLessons = useLearnerPlatformStore((s) => s.completedLessons);
   const hydrate = useLearnerPlatformStore((s) => s.hydrate);
+  // `?resume=<lesson id>` is resolved locally from the lightweight catalog.
+  // Reading it in an effect keeps static prerendering free of browser globals
+  // and avoids a server round-trip just to follow the resume fallback.
+  const [resumeSearch, setResumeSearch] = useState<string | null>(null);
 
   useEffect(() => {
     hydrate();
   }, [hydrate]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncSearch = () => setResumeSearch(window.location.search || "");
+    syncSearch();
+    window.addEventListener("popstate", syncSearch);
+    return () => window.removeEventListener("popstate", syncSearch);
+  }, []);
+
   const completedSet = useMemo(() => new Set(completedLessons), [completedLessons]);
+  const resumeLesson = useMemo(() => {
+    const id = resumeSearch === null ? null : parseResumeLessonId(resumeSearch);
+    return id === null ? null : findLessonSummaryById(id) ?? null;
+  }, [resumeSearch]);
 
   return (
     <main className="mx-auto w-full max-w-7xl px-5 pb-24 pt-12 sm:px-8">
@@ -181,6 +78,22 @@ export function PathsIndex() {
           the canvas to run it under load. Everything is saved locally in this browser.
         </p>
       </header>
+
+      {resumeLesson ? (
+        <div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-brass/40 bg-app-raised p-5" data-cursor="read">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-content-secondary">Pick up where you left off</p>
+            <p className="mt-1 truncate text-[14px] text-content">{resumeLesson.title}</p>
+          </div>
+          <Link
+            href={resumeLesson.href}
+            className="inline-flex items-center gap-2 rounded-xl bg-brass px-4 py-2 text-[13px] font-semibold text-ink hover:opacity-90"
+          >
+            Resume lesson
+            <ArrowRight size={14} />
+          </Link>
+        </div>
+      ) : null}
 
       <div className="mt-10 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {PATH_CATALOG.map((track, index) => {
@@ -198,7 +111,7 @@ export function PathsIndex() {
                 <div className="flex items-center justify-between gap-4">
                   <span className="inline-flex items-center gap-2 text-[12px] text-content-tertiary">
                     <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${accent.dot}`} />
-                    <span className={accent.text}>{track.slug}</span>
+                    <span className="text-content-secondary">{track.slug}</span>
                   </span>
                   <ArrowRight size={16} className="text-content-tertiary transition-transform group-hover:translate-x-1 group-hover:text-brass" />
                 </div>

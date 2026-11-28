@@ -5,6 +5,7 @@ import { useLearnerPlatformStore } from "@/store/useLearnerPlatformStore";
 import AmbientField from "../motion/AmbientField";
 import BreakReminder from "../motion/BreakReminder";
 import CustomCursor from "../motion/CustomCursor";
+import SkillTriage from "../../landing/SkillTriage";
 import CommandPalette from "./CommandPalette";
 import UtilityDock from "./UtilityDock";
 
@@ -45,6 +46,7 @@ export default function PlatformRuntime() {
       <BreakReminder />
       <UtilityDock />
       <CommandPalette />
+      <SkillTriage />
     </>
   );
 }

@@ -1,17 +1,36 @@
 import { z } from "zod";
+import { ResourceCategorySchema, StorageEngineSchema } from "@/types/resource";
 
 /**
  * Discrete-event simulation tick state, M/M/c/K queue metrics,
- * OpenTelemetry span types, topology envelopes, and chaos state.
- * Produced by simulationCore.ts at 20Hz inside the Web Worker and
- * consumed by useSimStore (10Hz UI badges) + TrafficParticleLayer (60fps ref).
+ * OpenTelemetry span types, topology envelopes, DVR frames, packet events,
+ * and chaos state. Produced by simulationCore.ts at 20Hz inside the Web Worker
+ * and consumed by useSimStore (10Hz UI badges) + TrafficParticleLayer (60fps ref).
+ *
+ * Metric naming contract (Phase 2):
+ * - `globalRps` / `globalP99Ms` are intentionally kept for compatibility with
+ *   existing lab grading and HUDs, but they are NOT end-to-end request metrics:
+ *   `globalP99Ms` is the worst node p99 and `globalErrorRate` is an arrival-
+ *   weighted aggregate node error ratio. The honest, explicitly named fields
+ *   `worstNodeP99Ms`, `nodeErrorRatio`, `requestRps` and `requestErrorRate`
+ *   are emitted alongside them and are what new UI must label.
  */
 
 export const TICK_INTERVAL_S = 0.05;
 export const UI_SYNC_INTERVAL_S = 0.1;
-export const HISTORY_RING_CAPACITY = 1200; // 60s at 20Hz
+export const HISTORY_RING_CAPACITY = 300; // typed DVR ring, 300 ticks at 20Hz = 15s
 export const MAX_GAUSS_SEIDEL_PASSES = 8;
 export const CYCLE_DAMPING_BASE = 0.85;
+export const LEGACY_HISTORY_CAPACITY = 600; // 10Hz sparkline window, 60s
+
+/** Hard ceilings for bounded telemetry surfaces. */
+export const MAX_TRACE_SPANS = 64;
+export const MAX_PACKET_EVENTS = 24;
+export const MAX_TOTAL_PARTICLES = 320;
+export const MAX_PARTICLES_PER_EDGE = 40;
+
+/** Bumped whenever the shape of resolved resource metadata changes. */
+export const RESOURCE_META_SCHEMA_VERSION = 2;
 
 export const LoadBalancerAlgorithmSchema = z.enum([
   "round_robin",
@@ -56,6 +75,32 @@ export const ChaosStateSchema = z.object({
 
 export type ChaosState = z.infer<typeof ChaosStateSchema>;
 
+/**
+ * Versioned, structured-cloneable resource physics. The main thread resolves
+ * these from the seed catalog + custom-resource registry and sends them with
+ * every topology message, so the Worker never needs IndexedDB or the registry.
+ */
+export const ResolvedResourceMetaSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().default(""),
+  category: ResourceCategorySchema,
+  storageEngine: StorageEngineSchema,
+  costPerHourUsd: z.number().min(0).default(0),
+  /** Schema version of this record (RESOURCE_META_SCHEMA_VERSION). */
+  version: z.number().int().min(0).default(RESOURCE_META_SCHEMA_VERSION),
+});
+
+export type ResolvedResourceMeta = z.infer<typeof ResolvedResourceMetaSchema>;
+
+export const ResourceMetadataEnvelopeSchema = z.object({
+  version: z.number().int().min(0).default(RESOURCE_META_SCHEMA_VERSION),
+  /** Monotonic revision; changes whenever the registry or resolved set changes. */
+  revision: z.string().default("meta-0"),
+  resources: z.array(ResolvedResourceMetaSchema).default([]),
+});
+
+export type ResourceMetadataEnvelope = z.infer<typeof ResourceMetadataEnvelopeSchema>;
+
 export const GraphNodeSchema = z.object({
   id: z.string().min(1),
   resourceId: z.string().min(1),
@@ -96,6 +141,13 @@ export type GraphEdge = z.infer<typeof GraphEdgeSchema>;
 export const GraphTopologySchema = z.object({
   nodes: z.array(GraphNodeSchema),
   edges: z.array(GraphEdgeSchema),
+  /**
+   * Global load multiplier. Carried as topology metadata — never written into
+   * React Flow nodes at slider rate. Defaults to 1.
+   */
+  scaleFactor: z.number().min(0).max(1_000_000).optional(),
+  /** Optional resolved metadata for custom/seed resources. */
+  resourceMetadata: ResourceMetadataEnvelopeSchema.optional(),
 });
 
 export type GraphTopology = z.infer<typeof GraphTopologySchema>;
@@ -136,10 +188,19 @@ export const SimTickSnapshotSchema = z.object({
   timestampMs: z.number().min(0),
   nodes: z.record(z.string(), NodeTelemetrySchema),
   edges: z.record(z.string(), EdgeFlowSchema),
+  /** Entry-request throughput (path-aware). */
   globalRps: z.number().min(0),
+  /** Worst-node p99, NOT an end-to-end request p99. */
   globalP99Ms: z.number().min(0),
+  /** Aggregate arrival-weighted node error ratio, NOT an e2e request error rate. */
   globalErrorRate: z.number().min(0).max(1),
   totalCostPerHourUsd: z.number().min(0),
+  worstNodeP99Ms: z.number().min(0).default(0),
+  nodeErrorRatio: z.number().min(0).max(1).default(0),
+  requestRps: z.number().min(0).default(0),
+  requestErrorRate: z.number().min(0).max(1).default(0),
+  scaleFactor: z.number().min(0).default(1),
+  resourceMetaVersion: z.number().int().min(0).default(0),
 });
 
 export type SimTickSnapshot = z.infer<typeof SimTickSnapshotSchema>;
@@ -154,6 +215,8 @@ export const TraceSpanSchema = z.object({
   operationName: z.string().min(1),
   startTimeMs: z.number().min(0),
   durationMs: z.number().min(0),
+  /** Time spent on the wire before this span begins (0 for the root). */
+  networkLatencyMs: z.number().min(0).default(0),
   status: z.enum(["ok", "error", "unset"]).default("unset"),
   httpStatus: z.number().int().min(100).max(599).default(200),
   attributes: z.record(z.string(), z.string()).default({}),
@@ -167,9 +230,100 @@ export const TraceWaterfallSchema = z.object({
   totalDurationMs: z.number().min(0),
   spans: z.array(TraceSpanSchema),
   sampledAtTick: z.number().int().min(0),
+  sessionId: z.string().default("default"),
 });
 
 export type TraceWaterfall = z.infer<typeof TraceWaterfallSchema>;
+
+/**
+ * Deterministic packet record for the X-Ray drawer. Every field is derived
+ * from (sessionId, tick, edgeId, hop) so replay and particle selection are
+ * bit-for-bit reproducible — no Math.random anywhere in the pipeline.
+ */
+export const PacketStatusSchema = z.enum(["ok", "rate_limited", "unavailable", "timeout"]);
+export type PacketStatus = z.infer<typeof PacketStatusSchema>;
+
+export const PacketDropReasonSchema = z.enum([
+  "none",
+  "rate_limit",
+  "overload",
+  "circuit_open",
+  "timeout",
+  "dependency_down",
+]);
+export type PacketDropReason = z.infer<typeof PacketDropReasonSchema>;
+
+export const PacketEventSchema = z.object({
+  packetId: z.string().min(1),
+  traceId: z.string().min(1),
+  spanId: z.string().min(1),
+  sessionId: z.string(),
+  tick: z.number().int().min(0),
+  edgeId: z.string().min(1),
+  sourceNodeId: z.string().min(1),
+  targetNodeId: z.string().min(1),
+  serviceName: z.string().min(1),
+  operationName: z.string().min(1),
+  hopIndex: z.number().int().min(0),
+  pathNodeIds: z.array(z.string()).default([]),
+  emittedAtMs: z.number().min(0),
+  serviceMs: z.number().min(0),
+  networkLatencyMs: z.number().min(0),
+  status: PacketStatusSchema,
+  httpStatus: z.number().int().min(100).max(599),
+  dropReason: PacketDropReasonSchema,
+  attributes: z.record(z.string(), z.string()).default({}),
+});
+
+export type PacketEvent = z.infer<typeof PacketEventSchema>;
+
+/** Circuit state captured verbatim so DVR seek can restore exact engine state. */
+export const EngineCircuitFrameSchema = z.object({
+  state: CircuitStateSchema,
+  consecutiveErrorTicks: z.number().int().min(0),
+  openTicks: z.number().int().min(0),
+  halfOpenCalmTicks: z.number().int().min(0),
+});
+
+export type EngineCircuitFrame = z.infer<typeof EngineCircuitFrameSchema>;
+
+export const EngineStateFrameSchema = z.object({
+  tick: z.number().int().min(0),
+  elapsedSeconds: z.number().min(0),
+  queueDepths: z.record(z.string(), z.number()),
+  edgeCircuits: z.record(z.string(), EngineCircuitFrameSchema),
+  cacheEffectiveHit: z.record(z.string(), z.number()),
+});
+
+export type EngineStateFrame = z.infer<typeof EngineStateFrameSchema>;
+
+export const FaultMarkerSchema = z.object({
+  kind: ChaosKindSchema,
+  label: z.string(),
+  startedAtTick: z.number().int().min(0),
+  nodeIds: z.array(z.string()).default([]),
+  region: z.string().nullable().default(null),
+});
+
+export type FaultMarker = z.infer<typeof FaultMarkerSchema>;
+
+/** One immutable DVR frame. The ring keeps at most HISTORY_RING_CAPACITY of these. */
+export const HistoryFrameSchema = z.object({
+  tick: z.number().int().min(0),
+  simulationTimeMs: z.number().min(0),
+  sessionId: z.string().min(1),
+  topologyRevision: z.string().min(1),
+  snapshot: SimTickSnapshotSchema,
+  faultMarkers: z.array(FaultMarkerSchema).default([]),
+  trace: TraceWaterfallSchema.nullable().default(null),
+  /** Exact engine state for deterministic resume after seek. Null on legacy frames. */
+  engineState: EngineStateFrameSchema.nullable().default(null),
+});
+
+export type HistoryFrame = z.infer<typeof HistoryFrameSchema>;
+
+export const SimSpeedSchema = z.union([z.literal(0.25), z.literal(1), z.literal(2)]);
+export type SimSpeed = z.infer<typeof SimSpeedSchema>;
 
 export function emptySnapshot(tick: number, timestampMs: number): SimTickSnapshot {
   return {
@@ -181,5 +335,11 @@ export function emptySnapshot(tick: number, timestampMs: number): SimTickSnapsho
     globalP99Ms: 0,
     globalErrorRate: 0,
     totalCostPerHourUsd: 0,
+    worstNodeP99Ms: 0,
+    nodeErrorRatio: 0,
+    requestRps: 0,
+    requestErrorRate: 0,
+    scaleFactor: 1,
+    resourceMetaVersion: RESOURCE_META_SCHEMA_VERSION,
   };
 }

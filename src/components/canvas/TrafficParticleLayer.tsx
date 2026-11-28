@@ -1,35 +1,34 @@
 'use client';
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { useViewport } from "@xyflow/react";
 import { simSnapshotRef, useSimStore } from "@/store/useSimStore";
 import { useCanvasPrefsStore } from "@/store/useCanvasPrefsStore";
 import { useCanvasStore, type CanvasEdgeData, type EdgeCondition } from "@/store/useCanvasStore";
+import { MAX_PARTICLES_PER_EDGE, MAX_TOTAL_PARTICLES } from "@/types/simulation";
 
 /**
  * Decoupled 60 FPS HTML5 Canvas packet overlay.
  *
  * Packets ride the ACTUAL React Flow edge geometry: each `.react-flow__edge`
- * path is sampled into a polyline (cached until its `d` changes) and points
- * are interpolated along it, then mapped to screen space with the viewport
- * transform — so traffic follows the visible curve/step/line of every edge,
- * never a straight center-to-center chord.
+ * path is sampled into a polyline (cached until its `d` changes) and points are
+ * interpolated along it, then mapped to screen space with the viewport
+ * transform — so traffic follows the visible curve/step/line of every edge.
  *
- * Flowchart conditions route particles: `cache_hit` / `cache_miss` split at the
- * source's live hit ratio, `read` / `write` split at the source's write mix,
- * `rate_limited` carries only dropped RPS, `error` tracks the target's error
- * rate, and `async` renders dashed outside the critical path.
- *
- * Perf contract: reads live RPS/latency/error only from the mutable
- * `simSnapshotRef` inside a requestAnimationFrame loop — zero Zustand
- * subscriptions per tick, zero React re-renders while the sim runs. Edge
- * conditions arrive once per structural change (single store read).
+ * Perf contract (Phase 2): reads live telemetry only from the mutable
+ * `simSnapshotRef` inside requestAnimationFrame — zero Zustand subscriptions
+ * per tick and zero React re-renders while the sim runs. DOM reads are capped
+ * at ~10Hz, the global particle count is bounded, and the loop pauses while
+ * the tab is hidden or the canvas is offscreen. X-Ray picking is opt-in: the
+ * canvas is pointer-transparent until a packet is explicitly armed.
  */
 
-const MAX_PARTICLES_PER_EDGE = 40;
 const SAMPLE_SPACING_PX = 12;
 const MIN_SAMPLES = 6;
 const MAX_SAMPLES = 96;
+const DOM_READ_EVERY_FRAMES = 6;
+const MAX_PICK_TARGETS = 160;
+const PICK_RADIUS_PX = 16;
 
 interface PathCache {
   d: string;
@@ -44,6 +43,12 @@ interface ParticleSourceTelemetry {
   droppedRps?: number;
 }
 
+interface PickTarget {
+  x: number;
+  y: number;
+  packetId: string | null;
+}
+
 function finiteNonNegative(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0;
 }
@@ -52,7 +57,7 @@ function unitFraction(value: number | undefined): number {
   return Math.min(1, finiteNonNegative(value));
 }
 
-/** Pure condition math shared by the renderer and its scaling regression tests. */
+/** Pure condition math shared by the renderer and its regression tests. */
 export function applyEdgeCondition(
   rps: number,
   condition: EdgeCondition,
@@ -94,15 +99,18 @@ function particleColor(errorRate: number): string {
 export function TrafficParticleLayer() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewport = useViewport();
+  const pickTargetsRef = useRef<PickTarget[]>([]);
 
   // Preferences change only on explicit user action — subscribing is cheap.
   const showParticles = useCanvasPrefsStore((s) => s.showParticles);
   const particleDensity = useCanvasPrefsStore((s) => s.particleDensity);
   // Pausing the clock should visibly stop the packets too.
   const running = useSimStore((s) => s.running);
+  const xRayArmed = useSimStore((s) => s.xRayArmed);
+  const setSelectedPacket = useSimStore((s) => s.setSelectedPacket);
 
   const viewportRef = useRef(viewport);
-  const prefsRef = useRef({ showParticles, particleDensity, running });
+  const prefsRef = useRef({ showParticles, particleDensity, running, xRayArmed });
 
   // Structure changes rarely; mirror edge → condition into a ref for the rAF loop.
   const edges = useCanvasStore((s) => s.edges);
@@ -112,8 +120,8 @@ export function TrafficParticleLayer() {
     viewportRef.current = viewport;
   }, [viewport]);
   useEffect(() => {
-    prefsRef.current = { showParticles, particleDensity, running };
-  }, [showParticles, particleDensity, running]);
+    prefsRef.current = { showParticles, particleDensity, running, xRayArmed };
+  }, [showParticles, particleDensity, running, xRayArmed]);
   useEffect(() => {
     const next = new Map<string, { condition: EdgeCondition; source: string }>();
     for (const edge of edges) {
@@ -133,9 +141,12 @@ export function TrafficParticleLayer() {
     if (!ctx) return;
 
     const pathCache = new Map<string, PathCache>();
+    let wrappers: SVGGElement[] = [];
+    let frameCount = 0;
     let raf = 0;
     let lastMs = typeof performance !== "undefined" ? performance.now() : Date.now();
     let elapsed = 0;
+    let visible = true;
 
     const resize = () => {
       const rect = parent.getBoundingClientRect();
@@ -150,6 +161,12 @@ export function TrafficParticleLayer() {
 
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     if (observer) observer.observe(parent);
+    const visibilityObserver = typeof IntersectionObserver !== "undefined"
+      ? new IntersectionObserver((entries) => {
+          visible = entries.some((entry) => entry.isIntersecting);
+        })
+      : null;
+    if (visibilityObserver) visibilityObserver.observe(parent);
 
     /** Sample an edge path into world-space polyline points, cached by `d`. */
     const slicePath = (edgeId: string, path: SVGPathElement): PathCache | null => {
@@ -180,26 +197,47 @@ export function TrafficParticleLayer() {
     const frame = (nowMs: number) => {
       const dt = Math.min(0.1, Math.max(0, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
-      elapsed += dt;
+      frameCount += 1;
+
+      const hidden = typeof document !== "undefined" && document.hidden;
+      const { showParticles: show, particleDensity: density, running: isRunning, xRayArmed: armed } = prefsRef.current;
+      const snapshot = simSnapshotRef.current;
+      if (hidden || !visible) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
 
       const rect = parent.getBoundingClientRect();
       ctx.clearRect(0, 0, rect.width, rect.height);
-
-      const { showParticles: show, particleDensity: density, running: isRunning } = prefsRef.current;
-      const snapshot = simSnapshotRef.current;
-      const vp = viewportRef.current;
+      elapsed += dt;
+      pickTargetsRef.current = [];
 
       if (snapshot && show && isRunning) {
-        const edgeWrappers = parent.querySelectorAll<SVGGElement>(".react-flow__edge");
+        // DOM reads are the expensive part: refresh the edge list at ~10Hz.
+        if (frameCount % DOM_READ_EVERY_FRAMES === 0 || wrappers.length === 0) {
+          wrappers = Array.from(parent.querySelectorAll<SVGGElement>(".react-flow__edge"));
+        }
 
-        for (const wrapper of edgeWrappers) {
+        const packetByEdge = new Map<string, string>();
+        if (armed) {
+          const packets = useSimStore.getState().packetEvents;
+          for (const packet of packets) {
+            if (packet.status === "ok" && !packetByEdge.has(packet.edgeId)) {
+              packetByEdge.set(packet.edgeId, packet.packetId);
+            }
+          }
+        }
+
+        type EdgeDraw = { wrapper: SVGGElement; cache: PathCache; rgb: string; count: number; dashed: boolean; packetId: string | null };
+        const draws: EdgeDraw[] = [];
+        let requested = 0;
+        for (const wrapper of wrappers) {
           const edgeId = wrapper.getAttribute("data-id");
           if (!edgeId) continue;
           const flow = snapshot.edges[edgeId];
           let rps = flow?.rps ?? 0;
           let dashed = false;
 
-          // Flowchart-condition routing: reshape which traffic rides this edge.
           const decor = edgeDecorRef.current.get(edgeId);
           if (decor) {
             const sourceTelem = snapshot.nodes[decor.source];
@@ -213,18 +251,33 @@ export function TrafficParticleLayer() {
             if (decor.condition === "async") dashed = true;
           }
           if (!(rps > 0.5)) continue;
-
-          // Edges hidden by React Flow (collapsed/minimap clones) have no box.
           if (wrapper.style.visibility === "hidden" || wrapper.style.display === "none") continue;
 
           const path = wrapper.querySelector<SVGPathElement>("path.react-flow__edge-path");
           if (!path) continue;
           const cache = slicePath(edgeId, path);
           if (!cache) continue;
+          const count = particleCountForRps(rps, density);
+          requested += count;
+          draws.push({
+            wrapper,
+            cache,
+            rgb: particleColor(flow?.errorRate ?? 0),
+            count,
+            dashed,
+            packetId: packetByEdge.get(edgeId) ?? null,
+          });
+        }
 
-          const rgb = particleColor(flow?.errorRate ?? 0);
+        // Global budget: scale every edge down proportionally when a dense
+        // topology asks for more particles than the rAF loop can draw cheaply.
+        const budgetRatio = requested > MAX_TOTAL_PARTICLES ? MAX_TOTAL_PARTICLES / requested : 1;
+        const vp = viewportRef.current;
+        const selectedId = useSimStore.getState().selectedPacketId;
+        const dotRadius = Math.max(1.2, 2 * vp.zoom);
 
-          // Faint glow along the real path so the line reads as "carrying" flow.
+        for (const draw of draws) {
+          const cache = draw.cache;
           ctx.beginPath();
           for (let i = 0; i < cache.xs.length; i += 1) {
             const x = cache.xs[i] * vp.zoom + vp.x;
@@ -232,19 +285,19 @@ export function TrafficParticleLayer() {
             if (i === 0) ctx.moveTo(x, y);
             else ctx.lineTo(x, y);
           }
-          ctx.strokeStyle = `rgba(${rgb}, 0.22)`;
+          ctx.strokeStyle = `rgba(${draw.rgb}, 0.22)`;
           ctx.lineWidth = Math.max(1, 1.4 * vp.zoom);
-          if (dashed) ctx.setLineDash([6 * Math.max(1, vp.zoom), 7 * Math.max(1, vp.zoom)]);
+          if (draw.dashed) ctx.setLineDash([6 * Math.max(1, vp.zoom), 7 * Math.max(1, vp.zoom)]);
           ctx.stroke();
-          if (dashed) ctx.setLineDash([]);
+          if (draw.dashed) ctx.setLineDash([]);
 
-          const count = particleCountForRps(rps, density);
+          const count = Math.max(1, Math.round(draw.count * budgetRatio));
+          const flow = snapshot.edges[draw.wrapper.getAttribute("data-id") ?? ""];
           const latencyMs = flow?.latencyMs ?? 50;
           const speed = Math.max(0.15, Math.min(2, 600 / (100 + latencyMs)));
-          const dotRadius = Math.max(1.2, 2 * vp.zoom);
           const segmentMax = cache.xs.length - 1;
 
-          ctx.fillStyle = `rgba(${rgb}, 0.95)`;
+          ctx.fillStyle = `rgba(${draw.rgb}, 0.95)`;
           for (let i = 0; i < count; i += 1) {
             const t = (elapsed * speed + i / count) % 1;
             const pos = t * segmentMax;
@@ -257,13 +310,23 @@ export function TrafficParticleLayer() {
             ctx.beginPath();
             ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
             ctx.fill();
+            if (armed && pickTargetsRef.current.length < MAX_PICK_TARGETS) {
+              pickTargetsRef.current.push({ x, y, packetId: draw.packetId });
+            }
+            if (draw.packetId && draw.packetId === selectedId) {
+              ctx.beginPath();
+              ctx.arc(x, y, dotRadius + 3, 0, Math.PI * 2);
+              ctx.strokeStyle = "rgba(252, 211, 77, 0.9)";
+              ctx.lineWidth = 1.5;
+              ctx.stroke();
+            }
           }
         }
 
         // Keep the cache bounded to edges that still exist.
         if (pathCache.size > 240) {
           const live = new Set<string>();
-          for (const wrapper of edgeWrappers) {
+          for (const wrapper of wrappers) {
             const id = wrapper.getAttribute("data-id");
             if (id) live.add(id);
           }
@@ -280,14 +343,35 @@ export function TrafficParticleLayer() {
     return () => {
       cancelAnimationFrame(raf);
       if (observer) observer.disconnect();
+      if (visibilityObserver) visibilityObserver.disconnect();
     };
   }, []);
+
+  const pickPacket = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!xRayArmed) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    let best: PickTarget | null = null;
+    let bestDistance = PICK_RADIUS_PX * PICK_RADIUS_PX;
+    for (const target of pickTargetsRef.current) {
+      const dx = target.x - x;
+      const dy = target.y - y;
+      const distance = dx * dx + dy * dy;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = target;
+      }
+    }
+    if (best?.packetId) setSelectedPacket(best.packetId);
+  };
 
   return (
     <canvas
       ref={canvasRef}
+      onPointerDown={pickPacket}
       className="pointer-events-none absolute inset-0"
-      style={{ zIndex: 20 }}
+      style={{ zIndex: 20, pointerEvents: xRayArmed ? "auto" : "none" }}
       aria-hidden="true"
     />
   );

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { decompressFromEncodedURIComponent } from 'lz-string';
 import {
   AlertTriangle,
   ArrowRight,
@@ -14,77 +13,26 @@ import {
   Share,
 } from '@/components/ui/icons';
 import { SEED_RESOURCES } from '@/data/seedResources';
-import { SCENE_VERSION, useCanvasStore } from '@/store/useCanvasStore';
+import { getCustomResource } from '@/store/customResourceRegistry';
+import { buildSceneFileJson, decodeSceneShare } from '@/store/canvasPersistence';
+import {
+  useCanvasStore,
+  type CanvasFlowEdge,
+  type CanvasFlowNode,
+} from '@/store/useCanvasStore';
 
 /**
  * Share viewer (/s). The whole topology travels inside the URL fragment as an
  * lz-string payload — nothing is uploaded, nothing is stored server-side, and
- * links stay comfortably under the ~30 KB budget.
+ * links stay under a hard ~32 KB budget. Preview and import both go through
+ * the same bounded codec used by the canvas Share button.
  *
  * Opening a link is always non-destructive to the sender: "Open as copy"
  * replaces the *viewer's* canvas (undo-able) and never writes back anywhere.
  */
 
-interface SharedSceneNode {
-  id: string;
-  position: { x: number; y: number };
-  resourceId: string;
-  label: string;
-}
-
-interface SharedScene {
-  version: number;
-  nodes: SharedSceneNode[];
-  edges: Array<{ id: string; source: string; target: string }>;
-}
-
-const MAX_PAYLOAD_CHARS = 250_000;
-
 const resourceNameById = new Map(SEED_RESOURCES.map((r) => [r.id, r.name]));
 const resourceCategoryById = new Map(SEED_RESOURCES.map((r) => [r.id, r.category]));
-
-function parseSharedPayload(raw: string): { scene: SharedScene | null; error: string | null } {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return { scene: null, error: null };
-  if (trimmed.length > MAX_PAYLOAD_CHARS) {
-    return { scene: null, error: 'This payload is far larger than a SysCraft share link should be.' };
-  }
-  let json: string | null = null;
-  if (trimmed.startsWith('{')) {
-    json = trimmed;
-  } else {
-    json = decompressFromEncodedURIComponent(trimmed);
-  }
-  if (!json) {
-    return { scene: null, error: 'Could not decompress this link — it may be truncated. Re-copy the full URL, including everything after #.' };
-  }
-  try {
-    const parsed = JSON.parse(json) as Partial<SharedScene>;
-    if (parsed.version !== SCENE_VERSION || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
-      return { scene: null, error: `Unsupported share format — expected schema version ${SCENE_VERSION}.` };
-    }
-    const nodes = parsed.nodes.filter(
-      (n): n is SharedSceneNode =>
-        typeof n === 'object' &&
-        n !== null &&
-        typeof (n as SharedSceneNode).id === 'string' &&
-        typeof (n as SharedSceneNode).resourceId === 'string' &&
-        typeof (n as SharedSceneNode).label === 'string',
-    );
-    if (nodes.length === 0) return { scene: null, error: 'The link decoded, but contains no nodes.' };
-    const nodeIds = new Set(nodes.map((n) => n.id));
-    const edges = parsed.edges.filter(
-      (e) =>
-        typeof e === 'object' &&
-        e !== null &&
-        nodeIds.has((e as { source: string }).source) &&
-        nodeIds.has((e as { target: string }).target),
-    );
-    return { scene: { version: parsed.version, nodes, edges }, error: null };
-  } catch {
-    return { scene: null, error: 'The payload decoded but is not valid JSON — the link is likely corrupted.' };
-  }
-}
 
 export function ShareViewer() {
   const router = useRouter();
@@ -105,20 +53,30 @@ export function ShareViewer() {
     return () => window.removeEventListener('hashchange', readHash);
   }, [readHash]);
 
-  const { scene, error } = useMemo(() => parseSharedPayload(payload ?? ''), [payload]);
+  const decoded = useMemo(() => decodeSceneShare(payload ?? ''), [payload]);
+  const scene = decoded.scene;
+  const error = decoded.ok ? null : (decoded.reason ?? null);
+  const isOversize = Boolean(error && /larger|too large|JSON file|limit/i.test(error));
 
   const nodeLabel = useMemo(() => {
     const map = new Map<string, string>();
-    for (const node of scene?.nodes ?? []) map.set(node.id, node.label);
+    for (const node of scene?.nodes ?? []) map.set(node.id, String(node.data.label ?? node.id));
     return map;
   }, [scene]);
 
+  const nodes = useMemo(() => [...(scene?.nodes ?? [])].sort((a, b) => a.id.localeCompare(b.id)), [scene]);
+  const edges = useMemo(
+    () => [...(scene?.edges ?? [])].sort((a, b) => a.id.localeCompare(b.id)),
+    [scene],
+  );
+
   const openAsCopy = useCallback(() => {
-    if (!payload) return;
-    const ok = useCanvasStore.getState().deserializeScene(payload);
-    if (!ok) return;
+    if (!decoded.ok || !decoded.scene) return;
+    const store = useCanvasStore.getState();
+    store.replaceTopology(decoded.scene.nodes as CanvasFlowNode[], decoded.scene.edges as CanvasFlowEdge[]);
+    store.setSceneName(decoded.name ?? 'Shared design');
     router.push('/canvas');
-  }, [payload, router]);
+  }, [decoded, router]);
 
   const copyLink = useCallback(async () => {
     try {
@@ -132,22 +90,33 @@ export function ShareViewer() {
 
   const downloadJson = useCallback(() => {
     if (!scene) return;
-    const blob = new Blob([JSON.stringify({ format: 'syscraft.design/1', ...scene }, null, 2)], {
-      type: 'application/json',
-    });
+    const blob = new Blob([buildSceneFileJson(scene)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${(decoded.name ?? 'shared-design').replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.syscraft.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }, [scene, decoded.name]);
+
+  const downloadPastedJson = useCallback(() => {
+    if (!pasted.trim().startsWith('{')) return;
+    const blob = new Blob([pasted.trim()], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
     anchor.download = 'shared-design.syscraft.json';
     anchor.click();
     URL.revokeObjectURL(url);
-  }, [scene]);
+  }, [pasted]);
 
   const applyPasted = useCallback(() => {
     const text = pasted.trim();
     if (text.length === 0) return;
     const idx = text.indexOf('#');
     const fragment = idx >= 0 ? text.slice(idx + 1) : text;
+    // Raw JSON and oversized fragments both go through the bounded codec,
+    // which surfaces the honest JSON fallback message when needed.
     setPayload(fragment);
     setPasted('');
     if (typeof window !== 'undefined') {
@@ -165,7 +134,8 @@ export function ShareViewer() {
         </h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-400">
           SysCraft share links compress the full topology into the URL fragment — no account, no upload, no expiry.
-          Open a copy in your own canvas to simulate it, run the Design Doctor on it, or fork it into something new.
+          Large scenes fall back to a .syscraft.json file. Open a copy in your own canvas to simulate it, run the
+          Design Doctor on it, or fork it into something new.
         </p>
       </header>
 
@@ -178,6 +148,13 @@ export function ShareViewer() {
             This link didn&apos;t decode
           </h2>
           <p className="mt-2 text-[12.5px] leading-relaxed text-zinc-400">{error}</p>
+          {isOversize && (
+            <p className="mt-2 text-[12px] leading-relaxed text-zinc-500">
+              JSON fallback: paste the full <code className="rounded bg-zinc-900 px-1">.syscraft.json</code> text below
+              to save it as a file, then import it from the canvas Tools menu. Custom resources are never embedded —
+              author them locally to simulate a shared design.
+            </p>
+          )}
           <p className="mt-2 text-[12px] text-zinc-500">
             You can paste the raw link or payload below and try again.
           </p>
@@ -187,8 +164,8 @@ export function ShareViewer() {
           <section className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 text-[12px] text-zinc-400">
-                <span className="rounded-full border border-zinc-700 px-3 py-1 font-mono">{scene.nodes.length} nodes</span>
-                <span className="rounded-full border border-zinc-700 px-3 py-1 font-mono">{scene.edges.length} edges</span>
+                <span className="rounded-full border border-zinc-700 px-3 py-1 font-mono">{nodes.length} nodes</span>
+                <span className="rounded-full border border-zinc-700 px-3 py-1 font-mono">{edges.length} edges</span>
                 <span className="rounded-full border border-zinc-700 px-3 py-1 font-mono">
                   {((payload?.length ?? 0) / 1024).toFixed(1)} KB link
                 </span>
@@ -225,31 +202,44 @@ export function ShareViewer() {
               puts it back, and the original share is never modified.
             </p>
 
+            {decoded.warnings.length > 0 && (
+              <div className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/[0.06] px-3 py-2" role="note">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-sky-300">Custom-resource policy</p>
+                {decoded.warnings.map((warning, index) => (
+                  <p key={`${index}-${warning}`} className="mt-1 text-[11.5px] leading-relaxed text-zinc-400">{warning}</p>
+                ))}
+              </div>
+            )}
+
             <div className="mt-5 grid gap-6 lg:grid-cols-2">
               <div>
                 <h2 className="text-[11px] font-semibold tracking-[0.18em] text-zinc-500">COMPONENTS</h2>
                 <ul className="mt-3 space-y-1.5">
-                  {scene.nodes.map((node) => (
-                    <li key={node.id} className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800/80 bg-zinc-900/30 px-3 py-2">
-                      <span className="min-w-0">
-                        <span className="block truncate text-[12.5px] text-zinc-200">{node.label}</span>
-                        <span className="block text-[10.5px] text-zinc-600">
-                          {resourceNameById.get(node.resourceId) ?? node.resourceId}
-                          {resourceCategoryById.get(node.resourceId) ? ` · ${resourceCategoryById.get(node.resourceId)}` : ''}
+                  {nodes.map((node) => {
+                    const resourceId = String(node.data.resourceId ?? '');
+                    const customDefinition = getCustomResource(resourceId);
+                    return (
+                      <li key={node.id} className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800/80 bg-zinc-900/30 px-3 py-2">
+                        <span className="min-w-0">
+                          <span className="block truncate text-[12.5px] text-zinc-200">{String(node.data.label ?? node.id)}</span>
+                          <span className="block text-[10.5px] text-zinc-600">
+                            {resourceNameById.get(resourceId) ?? customDefinition?.name ?? resourceId}
+                            {(resourceCategoryById.get(resourceId) ?? customDefinition?.category) ? ` · ${resourceCategoryById.get(resourceId) ?? customDefinition?.category}` : ''}
+                          </span>
                         </span>
-                      </span>
-                      <code className="shrink-0 text-[10px] text-zinc-600">{node.resourceId}</code>
-                    </li>
-                  ))}
+                        <code className="shrink-0 text-[10px] text-zinc-600">{resourceId}</code>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
               <div>
                 <h2 className="text-[11px] font-semibold tracking-[0.18em] text-zinc-500">CONNECTIONS</h2>
-                {scene.edges.length === 0 ? (
+                {edges.length === 0 ? (
                   <p className="mt-3 text-[12px] text-zinc-500">No edges — every component stands alone.</p>
                 ) : (
                   <ol className="mt-3 space-y-1.5">
-                    {scene.edges.map((edge) => (
+                    {edges.map((edge) => (
                       <li key={edge.id} className="flex items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/30 px-3 py-2 text-[12px] text-zinc-300">
                         <GitBranch className="h-3.5 w-3.5 shrink-0 text-zinc-600" aria-hidden />
                         <span className="truncate">{nodeLabel.get(edge.source) ?? edge.source}</span>
@@ -285,25 +275,37 @@ export function ShareViewer() {
           <label className="block">
             <span className="text-[12px] font-medium text-zinc-300">Open a link or paste a payload</span>
             <span className="mt-0.5 block text-[11.5px] text-zinc-500">
-              Paste a full share URL or just the fragment after the # — both work.
+              Paste a full share URL, just the fragment after the #, or raw scene JSON — all work.
             </span>
             <textarea
               value={pasted}
               onChange={(e) => setPasted(e.target.value)}
               rows={3}
-              placeholder="https://…/s#N4Ig…"
+              placeholder="https://…/s#N4Ig… or { &quot;format&quot;: … }"
               className="mt-2 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-[12px] text-zinc-100 placeholder:text-zinc-600 focus:border-sky-500 focus:outline-none"
             />
           </label>
-          <button
-            type="button"
-            onClick={applyPasted}
-            disabled={pasted.trim().length === 0}
-            className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3.5 py-2 text-[13px] font-semibold text-zinc-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Share className="h-3.5 w-3.5" aria-hidden />
-            Load payload
-          </button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={applyPasted}
+              disabled={pasted.trim().length === 0}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3.5 py-2 text-[13px] font-semibold text-zinc-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Share className="h-3.5 w-3.5" aria-hidden />
+              Load payload
+            </button>
+            {pasted.trim().startsWith('{') && (
+              <button
+                type="button"
+                onClick={downloadPastedJson}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3.5 py-2 text-[13px] text-zinc-200 transition hover:border-zinc-500"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden />
+                Save pasted JSON
+              </button>
+            )}
+          </div>
         </section>
       )}
     </div>

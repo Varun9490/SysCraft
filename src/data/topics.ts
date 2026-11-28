@@ -4,7 +4,8 @@ export type TopicKind =
   | "cache"
   | "rate-limit"
   | "sharding"
-  | "cdn";
+  | "cdn"
+  | "fanout";
 
 export type TopicCategory = "Fundamentals" | "Distributed" | "Networking" | "Data" | "Reliability";
 
@@ -320,6 +321,65 @@ export const TOPICS: Topic[] = [
       { id: "edgeLatency", label: "Edge latency (ms)", kind: "range", min: 5, max: 50, step: 1, default: 18 },
     ],
     relatedLabId: "netflix-streaming" as string | undefined,
+  },
+  {
+    slug: "fanout-strategies",
+    title: "Fan-out: write, read, hybrid",
+    tagline: "One post, a million timelines — decide when the copying happens.",
+    category: "Distributed",
+    kind: "fanout",
+    idea:
+      "A social feed has two possible moments to do the work of copying a post into a follower's timeline: when the author writes, or when the reader reads. Fan-out-on-write makes reads cheap but punishes popular authors; fan-out-on-read makes writes cheap but makes every timeline an expensive merge. Hybrid designs push ordinary authors on write and assemble celebrity posts on read, so the copy cost is bounded without giving up instant timelines.",
+    howItWorks: [
+      {
+        title: "Count the follow edges",
+        body: "Total work is driven by the follow graph, not the number of posts. An ordinary author has `followers` readers; a celebrity has `followers × celebrityMultiplier`. The celebrity share of authors decides how much of the write load and how much of every reader's fan-in they contribute.",
+      },
+      {
+        title: "Fan-out on write",
+        body: "Each post is copied into every follower's home timeline at send time. Reads become one cheap fetch, but write amplification equals the average follower count — a celebrity with a million followers means a million inbox writes for one post.",
+      },
+      {
+        title: "Fan-out on read",
+        body: "Store the post once. On each timeline read, merge the recent posts of every account the reader follows. Writes cost one row, but read fan-in equals the number of followees — and the reader pays celebrity fan-in even though they never wrote anything.",
+      },
+      {
+        title: "Switch on a threshold",
+        body: "Hybrid pushes authors below `hybridThreshold` on write and assembles bigger accounts on read. Put the threshold between an ordinary author and a celebrity and write amplification collapses to near-ordinary levels while reads only merge the celebrity followees.",
+      },
+    ],
+    tradeoffs: [
+      { pro: "Write fan-out gives instant, single-fetch timelines and cheap reads", con: "Write amplification scales with followers, so celebrities melt the write path" },
+      { pro: "Read fan-out makes writes O(1) no matter how popular the author is", con: "Every read becomes a scatter-gather whose p99 is the slowest source" },
+      { pro: "Hybrid bounds write cost while keeping ordinary timelines precomputed", con: "Celebrity posts still fan in on read and need aggressive caching to stay fast" },
+    ],
+    cloud: [
+      { provider: "AWS", service: "DynamoDB + ElastiCache + SQS", note: "Precomputed timeline rows in DynamoDB, hot feeds in Redis, celebrity posts hydrated asynchronously" },
+      { provider: "GCP", service: "Firestore + Memorystore + Pub/Sub", note: "Fan-out workers write per-user feeds; large accounts are assembled from a materialised view" },
+      { provider: "Azure", service: "Cosmos DB + Azure Cache for Redis", note: "Partition timeline rows by user id; cache celebrity timelines at the edge" },
+      { provider: "Cloudflare", service: "Workers KV + Durable Objects", note: "Edge materialised timelines with per-user Durable Objects for push delivery" },
+    ],
+    params: [
+      {
+        id: "strategy",
+        label: "Strategy",
+        kind: "choice",
+        default: "write",
+        choices: [
+          { value: "write", label: "Fan-out on write" },
+          { value: "read", label: "Fan-out on read" },
+          { value: "hybrid", label: "Hybrid" },
+        ],
+      },
+      { id: "authors", label: "Active authors", kind: "range", min: 1_000, max: 10_000_000, step: 1_000, default: 100_000 },
+      { id: "followers", label: "Followers per ordinary author", kind: "range", min: 1, max: 1_000_000, step: 10, default: 200 },
+      { id: "postsPerAuthorPerDay", label: "Posts per author / day", kind: "range", min: 0.1, max: 20, step: 0.1, default: 2 },
+      { id: "readsPerUserPerDay", label: "Timeline reads per user / day", kind: "range", min: 1, max: 500, step: 1, default: 30 },
+      { id: "celebrityShare", label: "Celebrity author share", kind: "range", min: 0, max: 0.2, step: 0.005, default: 0.01 },
+      { id: "celebrityMultiplier", label: "Celebrity follower multiplier", kind: "range", min: 1, max: 100_000, step: 100, default: 1_000 },
+      { id: "hybridThreshold", label: "Hybrid push threshold (followers)", kind: "range", min: 1, max: 1_000_000, step: 10, default: 2_000 },
+    ],
+    relatedLabId: "twitter-timeline",
   },
   {
     slug: "api-gateway",

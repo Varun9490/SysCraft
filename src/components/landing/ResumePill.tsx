@@ -1,54 +1,31 @@
 'use client';
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { findBlogSummaryById, findLessonSummaryById } from "@/data/platformCatalog";
 import { useLearnerPlatformStore } from "@/store/useLearnerPlatformStore";
 
 /**
  * Server HTML never contains this pill: the store starts with `resume: null`
- * and `hydrated: false`. The registry is loaded only after a learner actually
- * has a lesson to resume, so it never enters the landing bundle.
+ * and `hydrated: false`. Once hydrated, the saved id resolves synchronously
+ * against the lightweight catalog, so the full narrative registry never enters
+ * the landing bundle. An unknown lesson id still falls back to the canonical
+ * `/paths?resume=<id>` query, which the paths index resolves on the client.
  */
 export function ResumePill() {
   const hydrate = useLearnerPlatformStore((state) => state.hydrate);
   const hydrated = useLearnerPlatformStore((state) => state.hydrated);
   const resume = useLearnerPlatformStore((state) => state.resume);
-  // Keyed by resume id so a late resolution for a previous resume is ignored
-  // during render instead of being reset synchronously in the effect.
-  const [resolved, setResolved] = useState<{ resumeId: string; href: string } | null>(null);
 
   useEffect(() => {
     hydrate();
   }, [hydrate]);
 
-  useEffect(() => {
-    if (!hydrated || !resume || resume.kind !== "lesson") return;
-    const fallback = `/paths?resume=${encodeURIComponent(resume.id)}`;
-    let cancelled = false;
-    void import("@/content/platform/registry")
-      .then(({ getLessonById }) => {
-        if (cancelled) return;
-        const lesson = getLessonById(resume.id);
-        setResolved({
-          resumeId: resume.id,
-          href: lesson ? `/paths/${lesson.trackId}/${lesson.slug}` : fallback,
-        });
-      })
-      .catch(() => {
-        if (!cancelled) setResolved({ resumeId: resume.id, href: fallback });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [hydrated, resume]);
-
   if (!hydrated || !resume) return null;
 
-  const href = resume.kind === "blog"
-    ? `/blogs/${resume.id}`
-    : resolved?.resumeId === resume.id
-      ? resolved.href
-      : `/paths?resume=${encodeURIComponent(resume.id)}`;
+  const href = resume.kind === "lesson"
+    ? findLessonSummaryById(resume.id)?.href ?? `/paths?resume=${encodeURIComponent(resume.id)}`
+    : findBlogSummaryById(resume.id)?.href ?? `/blogs/${resume.id}`;
 
   return (
     <Link

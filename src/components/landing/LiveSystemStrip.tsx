@@ -3,10 +3,10 @@
 import { AnimatedBeam, ScrollReveal } from "@/components/ui/interactive";
 
 const PHASES = [
-  { label: "Request", detail: "one intent leaves the client" },
-  { label: "Route", detail: "the balancer picks a live API" },
-  { label: "Query", detail: "the API reads the database" },
-  { label: "Return", detail: "the answer travels back" },
+  { label: "Break", detail: "spike traffic 3×, kill an API node, or simulate an attack" },
+  { label: "Inspect", detail: "read p50/p99, errors, and RPS against their SLOs" },
+  { label: "Apply Fix", detail: "restore the node and re-enable the edge shield" },
+  { label: "Stabilize", detail: "watch the backlog drain and the SLOs recover" },
 ] as const;
 
 export function LiveSystemStrip() {
@@ -19,7 +19,7 @@ export function LiveSystemStrip() {
               One loop, every lesson
             </p>
             <p className="text-[12px] text-content-tertiary">
-              The model above runs this same cycle. Break a step and the next one has to cope.
+              Run the same loop in the model above: break it, inspect the evidence, apply one fix, and watch it stabilize.
             </p>
           </div>
         </ScrollReveal>

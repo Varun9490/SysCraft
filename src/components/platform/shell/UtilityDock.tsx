@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useLearnerPlatformStore } from "@/store/useLearnerPlatformStore";
 import type { BreakMinutes, LearningMode } from "@/learning/platform/types";
+import { SPRING } from "@/components/ui/motion/primitives";
 import { asBookmarks } from "./platformRoutes";
 
 type Panel = "none" | "notes" | "bookmarks";
@@ -32,8 +33,6 @@ const BREAK_OPTIONS = [
   { value: "45", label: "45m" },
   { value: "off", label: "Off" },
 ];
-
-const spring = { type: "spring" as const, stiffness: 420, damping: 32, mass: 0.8 };
 
 const actionButton =
   "inline-flex w-full items-center gap-2 rounded-lg border border-line/70 bg-app/60 px-2 py-1.5 text-left text-[12px] font-medium text-content transition hover:border-line-strong hover:bg-app-overlay hover:text-brass-bright focus-visible:ring-2 focus-visible:ring-sky-400/60";
@@ -55,6 +54,20 @@ function DockGroup({ label, children }: { label: string; children: ReactNode }) 
       {children}
     </div>
   );
+}
+
+/**
+ * cmdk portals every Command.Dialog with a `cmdk-dialog` marker, and Radix
+ * keeps that node mounted through its exit animation. If it is present, a
+ * palette owns Escape — the dock must not consume the same key press.
+ */
+function isCommandDialogMounted(): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    return document.querySelector("[cmdk-dialog]") !== null;
+  } catch {
+    return false;
+  }
 }
 
 function formatDuration(ms: number): string {
@@ -141,7 +154,11 @@ export default function UtilityDock() {
   useEffect(() => {
     if (!open || typeof window === "undefined") return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close(true);
+      if (event.key !== "Escape") return;
+      // A cmdk palette (including one mid-exit) is the topmost overlay; let it
+      // handle Escape and keep the dock — and its focus restoration — intact.
+      if (isCommandDialogMounted()) return;
+      close(true);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -161,6 +178,10 @@ export default function UtilityDock() {
   const openSearch = () => {
     if (typeof window === "undefined") return;
     close(false);
+    // The Search control lives inside the popover that `close` unmounts. Move
+    // focus to the always-mounted launcher first so the global palette captures
+    // a live element; its own fallback covers any remaining handoff races.
+    launcherRef.current?.focus();
     window.dispatchEvent(new CustomEvent("syscraft:open-search"));
   };
 
@@ -196,7 +217,7 @@ export default function UtilityDock() {
             initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, y: 8 }}
             animate={reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
             exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, y: 8 }}
-            transition={reduceMotion ? { duration: 0 } : spring}
+            transition={reduceMotion ? { duration: 0 } : SPRING.popover}
             style={{ transformOrigin: "bottom left" }}
             className="platform-card max-h-[calc(100dvh-6rem)] w-[min(22rem,calc(100vw-2rem))] max-sm:w-[calc(100vw-2rem)] overflow-y-auto p-3 shadow-lift"
           >
@@ -232,9 +253,9 @@ export default function UtilityDock() {
                     ref={firstControlRef}
                     type="button"
                     onClick={openSearch}
-                    aria-label="Search lessons, labs, and tools"
+                    aria-label="Search the site and run canvas actions"
                     aria-keyshortcuts="Meta+K Control+K"
-                    title="Search (Ctrl/Cmd+K)"
+                    title="Search or run an action (Ctrl/Cmd+K)"
                     className={actionButton}
                   >
                     <Search className="h-3.5 w-3.5 shrink-0 text-brass" aria-hidden="true" />
@@ -394,7 +415,7 @@ export default function UtilityDock() {
                     </>
                   ) : bookmarks.length === 0 ? (
                     <p className="text-[13px] leading-relaxed text-content-secondary">
-                      No bookmarks yet. Save a lesson or lab and it will show up here.
+                      No bookmarks yet. Bookmark a lesson or topic and it will show up here.
                     </p>
                   ) : (
                     <ul className="max-h-40 space-y-1 overflow-y-auto">
@@ -428,7 +449,7 @@ export default function UtilityDock() {
         title="Utilities"
         whileHover={reduceMotion ? undefined : { scale: 1.04 }}
         whileTap={reduceMotion ? undefined : { scale: 0.96 }}
-        transition={reduceMotion ? { duration: 0 } : spring}
+        transition={reduceMotion ? { duration: 0 } : SPRING.popover}
         className="relative grid h-11 w-11 place-items-center rounded-2xl border border-line bg-app-raised/95 text-brass shadow-card backdrop-blur transition-colors hover:border-line-strong hover:text-brass-bright focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:h-12 sm:w-12"
       >
         <AnimatePresence mode="wait" initial={false}>

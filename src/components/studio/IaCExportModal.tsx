@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { ClipboardCopy, Download, FileCode2, X } from "@/components/ui/icons";
 import { compileAll, estimateMonthlyCost, type IacFormat } from "@/engine/iacCompiler";
+import { buildDesignDoc } from "@/engine/designDoc";
 import { lintIac } from "@/engine/iacLint";
 import { parseDsl, serializeDsl, type DslEdge, type DslNode } from "@/engine/dslParser";
 import { useCanvasStore } from "@/store/useCanvasStore";
@@ -14,13 +15,16 @@ import { useWorkbenchStore } from "@/store/useWorkbenchStore";
  * all in sync, with copy/download and a bidirectional DSL editor.
  */
 
-const FORMATS: Array<{ id: IacFormat | "dsl"; label: string }> = [
+type ExportFormat = IacFormat | "dsl" | "designDoc";
+
+const FORMATS: Array<{ id: ExportFormat; label: string }> = [
   { id: "terraform", label: "Terraform" },
   { id: "docker", label: "Docker Compose" },
   { id: "kubernetes", label: "Kubernetes" },
   { id: "mermaid", label: "Mermaid" },
   { id: "excalidraw", label: "Excalidraw" },
   { id: "rfc", label: "RFC Markdown" },
+  { id: "designDoc", label: "Design doc" },
   { id: "dsl", label: "Text DSL" },
 ];
 
@@ -30,7 +34,7 @@ interface IaCExportModalProps {
 }
 
 export function IaCExportModal({ open, onClose }: IaCExportModalProps) {
-  const [format, setFormat] = useState<IacFormat | "dsl">("terraform");
+  const [format, setFormat] = useState<ExportFormat>("terraform");
   const [dslDraft, setDslDraft] = useState<string | null>(null);
   const [dslErrors, setDslErrors] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
@@ -47,6 +51,14 @@ export function IaCExportModal({ open, onClose }: IaCExportModalProps) {
       title: useWorkbenchStore.getState().highLevelNotes.split("\n")[0]?.replace(/^#+\s*/, "") || "Untitled system",
       targetRps: boeResult ? Math.round(boeResult.readQpsPeak + boeResult.writeQpsPeak) : undefined,
     });
+  }, [topology, boeResult]);
+
+  const designDocText = useMemo(() => {
+    if (!topology) return "";
+    return buildDesignDoc(topology, {
+      title: useWorkbenchStore.getState().highLevelNotes.split("\n")[0]?.replace(/^#+\s*/, "") || "Untitled system",
+      targetRps: boeResult ? Math.round(boeResult.readQpsPeak + boeResult.writeQpsPeak) : undefined,
+    }).markdown;
   }, [topology, boeResult]);
 
   const dslText = useMemo(() => {
@@ -66,7 +78,7 @@ export function IaCExportModal({ open, onClose }: IaCExportModalProps) {
 
   if (!open || !topology || !compiled) return null;
 
-  const currentText = format === "dsl" ? dslText : compiled[format];
+  const currentText = format === "dsl" ? dslText : format === "designDoc" ? designDocText : compiled[format];
   const monthly = estimateMonthlyCost(topology);
 
   const copy = async () => {

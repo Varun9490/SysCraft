@@ -14,6 +14,8 @@ export const STATIC_ROUTES: RouteEntry[] = [
   { label: "Canvas", href: "/canvas", hint: "Design workspace" },
   { label: "Encyclopedia", href: "/encyclopedia", hint: "Reference" },
   { label: "Practice", href: "/practice", hint: "Spaced review" },
+  { label: "Security", href: "/security", hint: "Practices & CVE scanner" },
+  { label: "War Room", href: "/labs?mode=war-room", hint: "Timed incident drills" },
 ];
 
 const TRACK_SLUGS = [
@@ -153,6 +155,8 @@ export function hrefFromSlug(slug: string): string {
   if (slug.startsWith("/")) return slug;
   if (BLOG_SLUGS.includes(slug)) return `/blogs/${slug}`;
   if (TRACK_SLUGS.includes(slug)) return `/paths/${slug}`;
+  if (slug === "security") return "/security";
+  if (slug === "war-room") return "/labs?mode=war-room";
   const lessonRoute = LESSON_ROUTES[slug];
   if (typeof lessonRoute === "string") return lessonRoute;
   const labRoute = LAB_ROUTES[slug];

@@ -4,12 +4,12 @@ import { useMemo, useState } from "react";
 import { ClipboardCopy, Download, FileText, X } from "@/components/ui/icons";
 import { useCanvasStore } from "@/store/useCanvasStore";
 import { useSimStore } from "@/store/useSimStore";
+import type { HistoryFrame } from "@/types/simulation";
 
 /**
- * Auto-generated blameless post-mortem: distills the DVR window around the
- * active (or most recent) chaos injection into timeline, impact, root-cause
- * hypotheses ranked by error contribution, and preventive action items.
- * Exports as Markdown via clipboard or .md download.
+ * Auto-generated blameless post-mortem from the typed DVR ring. The expensive
+ * aggregation lives in `PostMortemBody`, which the parent only mounts while
+ * the dialog is open — a closed modal performs no per-tick work.
  */
 
 interface PostMortemModalProps {
@@ -17,81 +17,94 @@ interface PostMortemModalProps {
   onClose: () => void;
 }
 
-export function PostMortemModal({ open, onClose }: PostMortemModalProps) {
-  const history = useSimStore((s) => s.history);
-  const chaos = useSimStore((s) => s.chaos);
+function fmtMs(value: number): string {
+  return value >= 1000 ? `${(value / 1000).toFixed(2)}s` : `${value.toFixed(0)}ms`;
+}
+
+function buildReport(frames: HistoryFrame[], labels: Map<string, string>, faultLabel: string) {
+  if (frames.length === 0) return null;
+  const firstFault = frames.find((f) => f.faultMarkers.length > 0);
+  const window_ = firstFault ? frames.filter((f) => f.tick >= firstFault.tick && f.tick <= firstFault.tick + 240) : frames;
+  const basis = window_.length > 0 ? window_ : frames;
+
+  let peakNodeErr = basis[0]!;
+  let peakP99 = basis[0]!;
+  let peakReqErr = basis[0]!;
+  for (const frame of basis) {
+    if (frame.snapshot.nodeErrorRatio > peakNodeErr.snapshot.nodeErrorRatio) peakNodeErr = frame;
+    if (frame.snapshot.worstNodeP99Ms > peakP99.snapshot.worstNodeP99Ms) peakP99 = frame;
+    if (frame.snapshot.requestErrorRate > peakReqErr.snapshot.requestErrorRate) peakReqErr = frame;
+  }
+  const first = basis[0]!;
+  const last = basis[basis.length - 1]!;
+
+  const contributions = new Map<string, number>();
+  for (const frame of basis) {
+    for (const tele of Object.values(frame.snapshot.nodes)) {
+      contributions.set(tele.nodeId, (contributions.get(tele.nodeId) ?? 0) + tele.droppedRps);
+    }
+  }
+  const ranked = [...contributions.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([nodeId, dropped]) => ({ nodeId, label: labels.get(nodeId) ?? nodeId, dropped }));
+
+  const peakErrRate = Math.max(peakNodeErr.snapshot.nodeErrorRatio, peakReqErr.snapshot.requestErrorRate);
+  const lines = [
+    `# Post-mortem: ${faultLabel} — ${new Date().toISOString().slice(0, 10)}`,
+    ``,
+    `Severity: ${peakErrRate > 0.1 ? "SEV1" : peakErrRate > 0.02 ? "SEV2" : "SEV3"} (blameless)`,
+    ``,
+    `## Summary`,
+    ``,
+    `At t${first.tick}, ${faultLabel} began. Worst-node p99 reached ${fmtMs(peakP99.snapshot.worstNodeP99Ms)} at t${peakP99.tick}; peak aggregate node error ratio was ${(peakNodeErr.snapshot.nodeErrorRatio * 100).toFixed(2)}% at t${peakNodeErr.tick}, and peak end-to-end request error rate was ${(peakReqErr.snapshot.requestErrorRate * 100).toFixed(2)}% at t${peakReqErr.tick}. By t${last.tick}, the node error ratio settled to ${(last.snapshot.nodeErrorRatio * 100).toFixed(2)}%.`,
+    ``,
+    `## Timeline`,
+    ``,
+    `- t${first.tick}: incident onset — ${first.snapshot.requestRps.toFixed(0)} req/s, worst p99 ${fmtMs(first.snapshot.worstNodeP99Ms)}.`,
+    `- t${peakNodeErr.tick}: worst aggregate node error ratio ${(peakNodeErr.snapshot.nodeErrorRatio * 100).toFixed(2)}%.`,
+    `- t${peakReqErr.tick}: worst request error rate ${(peakReqErr.snapshot.requestErrorRate * 100).toFixed(2)}%.`,
+    `- t${peakP99.tick}: worst node p99 ${fmtMs(peakP99.snapshot.worstNodeP99Ms)}.`,
+    `- t${last.tick}: steady state — ${(last.snapshot.nodeErrorRatio * 100).toFixed(2)}% node errors, ${last.snapshot.requestRps.toFixed(0)} req/s served.`,
+    ``,
+    `## Metric semantics`,
+    ``,
+    `- req/s is path-aware entry demand; worst p99 is the maximum per-node p99 (not an end-to-end percentile).`,
+    `- node error ratio is arrival-weighted drops ÷ arrivals; request error rate is terminal demand not served (cache hits counted as served).`,
+    ``,
+    `## Root-cause hypotheses (ranked by dropped-RPS contribution)`,
+    ``,
+    ...(ranked.length > 0
+      ? ranked.map(
+          (r, i) => `${i + 1}. **${r.label}**: ~${r.dropped.toFixed(0)} cumulative dropped requests — check saturation (ρ), queue depth, and circuit flaps on its inbound edges.`,
+        )
+      : ["- No single contributor dominated; suspect correlated capacity loss rather than one hotspot."]),
+    ``,
+    `## Action items`,
+    ``,
+    `- [ ] Add autoscaling or replica headroom on ${ranked[0]?.label ?? "the top contributor"} (sustained ρ > 0.8 observed).`,
+    `- [ ] Verify circuit-breaker thresholds tripped before user-visible 503s, not after.`,
+    `- [ ] Replay DVR t${first.tick}…t${last.tick} in Incident Arena with the same topology revision and confirm SLO holds.`,
+    ``,
+    `_Generated by SysCraft from ${basis.length} DVR frames (${first.sessionId} / ${first.topologyRevision}). Blameless: fix systems, not people._`,
+    ``,
+  ];
+  return { markdown: lines.join("\n"), peakTick: peakNodeErr.tick };
+}
+
+function PostMortemBody({ onClose }: { onClose: () => void }) {
+  const frames = useSimStore((s) => s.frames);
   const nodes = useCanvasStore((s) => s.nodes);
   const [copied, setCopied] = useState(false);
 
   const report = useMemo(() => {
-    if (history.length === 0) return null;
-    const startTick = chaos.startedAtTick;
-    const window_ = history.filter((s) => s.tick >= startTick);
-    const basis = window_.length > 0 ? window_ : history;
-    const peakErr = basis.reduce((a, b) => (b.globalErrorRate > a.globalErrorRate ? b : a), basis[0]!);
-    const peakP99 = basis.reduce((a, b) => (b.globalP99Ms > a.globalP99Ms ? b : a), basis[0]!);
-    const first = basis[0]!;
-    const last = basis[basis.length - 1]!;
-
-    const contributions = new Map<string, number>();
-    for (const snap of basis) {
-      for (const tele of Object.values(snap.nodes)) {
-        contributions.set(tele.nodeId, (contributions.get(tele.nodeId) ?? 0) + tele.droppedRps);
-      }
-    }
-    const ranked = [...contributions.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(([nodeId, dropped]) => {
-        const label = String(nodes.find((n) => n.id === nodeId)?.data.label ?? nodeId);
-        return { nodeId, label, dropped };
-      });
-
-    const chaosLabel = chaos.active || chaos.kind !== "none" ? chaos.kind : "unplanned incident";
-    const lines = [
-      `# Post-mortem: ${chaosLabel.replace(/_/g, " ")} — ${new Date().toISOString().slice(0, 10)}`,
-      ``,
-      `Severity: ${peakErr.globalErrorRate > 0.1 ? "SEV1" : peakErr.globalErrorRate > 0.02 ? "SEV2" : "SEV3"} (blameless)`,
-      ``,
-      `## Summary`,
-      ``,
-      `At tick ${first.tick}, ${chaosLabel.replace(/_/g, " ")} began${
-        chaos.targetRegion ? ` in region ${chaos.targetRegion}` : " across the topology"
-      }. Peak error burn hit ${(peakErr.globalErrorRate * 100).toFixed(2)}% at tick ${peakErr.tick}; peak p99 reached ${
-        peakP99.globalP99Ms >= 1000 ? `${(peakP99.globalP99Ms / 1000).toFixed(2)}s` : `${peakP99.globalP99Ms.toFixed(0)}ms`
-      } at tick ${peakP99.tick}. By tick ${last.tick}, error burn settled to ${(last.globalErrorRate * 100).toFixed(2)}%.`,
-      ``,
-      `## Timeline`,
-      ``,
-      `- t${first.tick}: incident onset — global ${first.globalRps.toFixed(0)} RPS, p99 ${
-        first.globalP99Ms >= 1000 ? `${(first.globalP99Ms / 1000).toFixed(2)}s` : `${first.globalP99Ms.toFixed(0)}ms`}.`,
-      `- t${peakErr.tick}: worst error burn ${(peakErr.globalErrorRate * 100).toFixed(2)}%.`,
-      `- t${peakP99.tick}: worst latency p99 ${
-        peakP99.globalP99Ms >= 1000 ? `${(peakP99.globalP99Ms / 1000).toFixed(2)}s` : `${peakP99.globalP99Ms.toFixed(0)}ms`}.`,
-      `- t${last.tick}: steady state — ${(last.globalErrorRate * 100).toFixed(2)}% errors, ${last.globalRps.toFixed(0)} RPS served.`,
-      ``,
-      `## Root-cause hypotheses (ranked by dropped-RPS contribution)`,
-      ``,
-      ...(ranked.length > 0
-        ? ranked.map(
-            (r, i) => `${i + 1}. **${r.label}**: ~${r.dropped.toFixed(0)} cumulative dropped requests — check saturation (ρ), queue depth, and circuit flaps on its inbound edges.`,
-          )
-        : ["- No single contributor dominated; suspect correlated capacity loss rather than one hotspot."]),
-      ``,
-      `## Action items`,
-      ``,
-      `- [ ] Add autoscaling or replica headroom on ${ranked[0]?.label ?? "the top contributor"} (sustained ρ > 0.8 observed).`,
-      `- [ ] Verify circuit-breaker thresholds tripped before user-visible 503s, not after.`,
-      `- [ ] Schedule an Incident Arena replay of ${chaosLabel.replace(/_/g, " ")} with the same seed and confirm SLO holds.`,
-      `- [ ] Attach this report to the deploy checklist for the affected services.`,
-      ``,
-      `_Generated by SysCraft from ${basis.length} DVR samples. Blameless: fix systems, not people._`,
-      ``,
-    ];
-    return { markdown: lines.join("\n"), severity: lines[2] ?? "", peakErrTick: peakErr.tick };
-  }, [history, chaos, nodes]);
-
-  if (!open) return null;
+    const labels = new Map(nodes.map((node) => [node.id, String(node.data.label ?? node.id)]));
+    const markers = frames.flatMap((f) => f.faultMarkers);
+    const faultLabel = markers.length > 0
+      ? [...new Set(markers.map((m) => m.label))].join(" + ")
+      : "unplanned incident";
+    return buildReport(frames, labels, faultLabel);
+  }, [frames, nodes]);
 
   const download = () => {
     if (!report) return;
@@ -100,7 +113,7 @@ export function PostMortemModal({ open, onClose }: PostMortemModalProps) {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `postmortem-t${report.peakErrTick}.md`;
+      anchor.download = `postmortem-t${report.peakTick}.md`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
@@ -122,37 +135,44 @@ export function PostMortemModal({ open, onClose }: PostMortemModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink/75 p-3" onClick={onClose}>
-      <div
-        className="max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-zinc-700 bg-zinc-950 p-4 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Post-mortem report"
-      >
-        <div className="mb-3 flex items-center gap-2">
-          <FileText size={16} className="text-zinc-300" />
-          <h3 className="text-base font-bold text-zinc-50">Blameless post-mortem</h3>
-          <button onClick={copy} className="ml-auto flex items-center gap-1 rounded-md border border-zinc-700 px-2 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">
-            <ClipboardCopy size={13} /> {copied ? "Copied" : "Copy MD"}
-          </button>
-          <button onClick={download} className="flex items-center gap-1 rounded-md border border-zinc-700 px-2 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">
-            <Download size={13} /> .md
-          </button>
-          <button onClick={onClose} className="flex h-8 w-8 items-center justify-center rounded-md border border-zinc-700 text-zinc-400 hover:bg-zinc-800" aria-label="Close post-mortem">
-            <X size={16} />
-          </button>
-        </div>
-        {!report ? (
-          <p className="rounded-md border border-zinc-800 bg-zinc-900/60 p-4 text-xs text-zinc-400">
-            No DVR samples yet. Run the simulation (optionally with chaos injected) to generate a report.
-          </p>
-        ) : (
-          <pre className="whitespace-pre-wrap rounded-md border border-zinc-800 bg-zinc-900/60 p-3 font-mono text-[11px] leading-relaxed text-zinc-200">
-            {report.markdown}
-          </pre>
-        )}
+    <div
+      className="max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-zinc-700 bg-zinc-950 p-4 shadow-2xl"
+      onClick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Post-mortem report"
+    >
+      <div className="mb-3 flex items-center gap-2">
+        <FileText size={16} className="text-zinc-300" />
+        <h3 className="text-base font-bold text-zinc-50">Blameless post-mortem</h3>
+        <button onClick={copy} className="ml-auto flex items-center gap-1 rounded-md border border-zinc-700 px-2 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">
+          <ClipboardCopy size={13} /> {copied ? "Copied" : "Copy MD"}
+        </button>
+        <button onClick={download} className="flex items-center gap-1 rounded-md border border-zinc-700 px-2 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">
+          <Download size={13} /> .md
+        </button>
+        <button onClick={onClose} className="flex h-8 w-8 items-center justify-center rounded-md border border-zinc-700 text-zinc-400 hover:bg-zinc-800" aria-label="Close post-mortem">
+          <X size={16} />
+        </button>
       </div>
+      {!report ? (
+        <p className="rounded-md border border-zinc-800 bg-zinc-900/60 p-4 text-xs text-zinc-400">
+          No DVR frames yet. Run the simulation (optionally with chaos injected) to generate a report.
+        </p>
+      ) : (
+        <pre className="whitespace-pre-wrap rounded-md border border-zinc-800 bg-zinc-900/60 p-3 font-mono text-[11px] leading-relaxed text-zinc-200">
+          {report.markdown}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+export function PostMortemModal({ open, onClose }: PostMortemModalProps) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink/75 p-3" onClick={onClose}>
+      <PostMortemBody onClose={onClose} />
     </div>
   );
 }

@@ -5,8 +5,7 @@ import { motion } from "framer-motion";
 import { X } from "@/components/ui/icons";
 import { useCanvasStore } from "@/store/useCanvasStore";
 import { useSimStore } from "@/store/useSimStore";
-import { getSeedResource } from "@/data/seedResources";
-import { getCustomResource } from "@/store/customResourceRegistry";
+import { computeTopologyCost, computeTriGauge, finite, type CostLineItem } from "@/engine/costModel";
 import { CLOUD_REGIONS } from "@/data/regionLatency";
 
 /**
@@ -14,68 +13,72 @@ import { CLOUD_REGIONS } from "@/data/regionLatency";
  * decided each replica costs (stock, overridden per node, or custom spec).
  * Live utilization from the sim turns "how much capacity are we buying that
  * never serves traffic" into an idle-spend estimate.
+ *
+ * All figures come from the single canonical model in engine/costModel.ts, the
+ * same model used by the FinOps HUD and by export estimates.
  */
 
-type LineItem = {
-  id: string;
+type LineItem = CostLineItem & {
   label: string;
   color: string;
-  replicas: number;
-  unitCostUsd: number;
-  region: string;
   utilization: number;
-  isCustom: boolean;
-  isOverridden: boolean;
 };
 
 export function CostAnalysisPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const nodes = useCanvasStore((s) => s.nodes);
   const totalCostPerHourUsd = useSimStore((s) => s.totalCostPerHourUsd);
   const globalRps = useSimStore((s) => s.globalRps);
+  const requestRps = useSimStore((s) => s.requestRps);
+  const worstNodeP99Ms = useSimStore((s) => s.worstNodeP99Ms);
+  const requestErrorRate = useSimStore((s) => s.requestErrorRate);
+  const nodeTelemetry = useSimStore((s) => s.nodeTelemetry);
+  const edgeFlows = useSimStore((s) => s.edgeFlows);
 
-  const lineItems = useMemo<LineItem[]>(() => {
-    return nodes.map((node) => {
-      const overrides = node.data.overrides ?? {};
-      const seed = getSeedResource(node.data.resourceId);
-      const custom = seed ? undefined : getCustomResource(node.data.resourceId);
-      const replicas = Math.min(
-        64,
-        Math.max(1, overrides.replicationFactor ?? seed?.defaults.replicationFactor ?? custom?.replicationFactor ?? 1),
-      );
-      const stock = seed?.defaults.costPerHourUsd ?? custom?.costPerHourUsd ?? 0.12;
-      const unitCostUsd = overrides.costPerHourUsd ?? stock;
-      const color = String(node.data.strokeColor ?? "#71717a");
-      return {
-        id: node.id,
-        label: String(node.data.label ?? node.id),
-        color,
-        replicas,
-        unitCostUsd,
-        region: overrides.region ?? node.data.overrides?.region ?? "us-east-1",
-        utilization: -1,
-        isCustom: Boolean(custom),
-        isOverridden: typeof overrides.costPerHourUsd === "number",
-      };
-    });
+  const topology = useMemo(() => {
+    void nodes;
+    return useCanvasStore.getState().toGraphTopology();
+    // `nodes` is the structural cache key; positions still trigger it (the
+    // panel is a modal mounted only while open, so this is bounded work).
   }, [nodes]);
 
-  const liveUtil = useSimStore((s) => s.nodeTelemetry);
+  const cost = useMemo(() => {
+    const edgeRps: Record<string, number> = {};
+    for (const edge of topology.edges) edgeRps[edge.id] = finite(edgeFlows[edge.id]?.rps, 0, 0, 1e9);
+    return computeTopologyCost(topology, { requestRps: requestRps > 0 ? requestRps : globalRps, edgeRps });
+  }, [topology, edgeFlows, requestRps, globalRps]);
+
+  const gauge = useMemo(
+    () =>
+      computeTriGauge({
+        p99Ms: worstNodeP99Ms,
+        sloP99Ms: 200,
+        errorRate: requestErrorRate,
+        hourlyUsd: cost.hourlyUsd,
+      }),
+    [worstNodeP99Ms, requestErrorRate, cost.hourlyUsd],
+  );
 
   const items = useMemo<LineItem[]>(() => {
-    return lineItems.map((item) => {
-      const telem = liveUtil[item.id];
-      if (!telem) return item;
-      return { ...item, utilization: telem.utilization };
+    const nodeById = new Map(nodes.map((node) => [node.id, node]));
+    return cost.lineItems.map((item) => {
+      const node = nodeById.get(item.nodeId);
+      const telem = nodeTelemetry[item.nodeId];
+      return {
+        ...item,
+        label: String(node?.data.label ?? item.nodeId),
+        color: typeof node?.data.accentColor === "string" ? node.data.accentColor : "#71717a",
+        utilization: finite(telem?.utilization, -1, -1, 1),
+      };
     });
-  }, [lineItems, liveUtil]);
+  }, [cost.lineItems, nodes, nodeTelemetry]);
 
-  const totalHourly = items.reduce((sum, item) => sum + item.unitCostUsd * item.replicas, 0);
+  const totalHourly = cost.hourlyUsd;
   const idleHourly = items.reduce(
-    (sum, item) => sum + (item.utilization >= 0 ? item.unitCostUsd * item.replicas * Math.max(0, 1 - item.utilization) : 0),
+    (sum, item) => sum + (item.utilization >= 0 ? item.hourlyUsd * Math.max(0, 1 - item.utilization) : 0),
     0,
   );
-  const activeHourly = totalHourly - idleHourly;
-  const maxLine = Math.max(0.0001, ...items.map((i) => i.unitCostUsd * i.replicas));
+  const activeHourly = Math.max(0, totalHourly - idleHourly);
+  const maxLine = Math.max(0.0001, ...items.map((i) => i.hourlyUsd));
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -131,15 +134,18 @@ export function CostAnalysisPanel({ open, onClose }: { open: boolean; onClose: (
           </p>
         ) : (
           <div className="max-h-[62vh] overflow-y-auto px-5 py-4">
-            <div className="mb-4 grid grid-cols-3 gap-2.5">
+            <div className="mb-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {[
-                { k: "Per hour", v: `$${totalHourly.toFixed(2)}`, tone: "text-zinc-100" },
-                { k: "Per month", v: `$${Math.round(totalHourly * 730).toLocaleString("en-US")}`, tone: "text-brass" },
+                { k: "Per hour", v: `$${cost.hourlyUsd.toFixed(2)}`, tone: "text-zinc-100" },
+                { k: "Per month", v: `$${Math.round(cost.monthlyUsd).toLocaleString("en-US")}`, tone: "text-brass" },
                 {
-                  k: "Live global RPS",
-                  v: globalRps > 0 ? Math.round(globalRps).toLocaleString("en-US") : simIdle(totalCostPerHourUsd, totalHourly),
+                  k: "Live entry RPS",
+                  v: requestRps > 0 || globalRps > 0 ? Math.round(requestRps > 0 ? requestRps : globalRps).toLocaleString("en-US") : simIdle(totalCostPerHourUsd, totalHourly),
                   tone: "text-sky-300",
                 },
+                { k: "Per 1M requests", v: `$${cost.usdPerMillionRequests.toFixed(2)}`, tone: "text-zinc-200" },
+                { k: "Cross-AZ / egress", v: `$${cost.egress.usdPerHour.toFixed(2)}/h`, tone: "text-violet-300" },
+                { k: "LLM tokens", v: `$${cost.tokens.usdPerHour.toFixed(2)}/h`, tone: "text-emerald-300" },
               ].map((card) => (
                 <div key={card.k} className="rounded-xl border border-zinc-800 bg-zinc-900/40 px-3.5 py-3">
                   <p className="text-[10.5px] uppercase tracking-[0.14em] text-zinc-500">{card.k}</p>
@@ -148,15 +154,35 @@ export function CostAnalysisPanel({ open, onClose }: { open: boolean; onClose: (
               ))}
             </div>
 
+            <div className="mb-4 flex gap-4 rounded-xl border border-zinc-800 bg-zinc-900/30 px-3.5 py-2.5">
+              {[
+                { k: "Latency", axis: gauge.latency },
+                { k: "Resilience", axis: gauge.resilience },
+                { k: "Cost", axis: gauge.cost },
+              ].map(({ k, axis }) => (
+                <div key={k} className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500">{k}</span>
+                    <span className="text-[11px] font-semibold tabular-nums text-zinc-200">{axis.score}</span>
+                  </div>
+                  <div className="mt-1 h-1 overflow-hidden rounded-full bg-zinc-800">
+                    <div
+                      className={`h-full rounded-full ${axis.tone === "good" ? "bg-emerald-400" : axis.tone === "warn" ? "bg-amber-400" : "bg-red-400"}`}
+                      style={{ width: `${axis.score}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
             <ul className="space-y-1.5">
               {[...items]
-                .sort((a, b) => b.unitCostUsd * b.replicas - a.unitCostUsd * a.replicas)
+                .sort((a, b) => b.hourlyUsd - a.hourlyUsd)
                 .map((item) => {
-                  const lineHourly = item.unitCostUsd * item.replicas;
-                  const idleShare =
-                    item.utilization >= 0 ? Math.max(0, 1 - item.utilization) * lineHourly : 0;
+                  const lineHourly = item.hourlyUsd;
+                  const idleShare = item.utilization >= 0 ? Math.max(0, 1 - item.utilization) * lineHourly : 0;
                   return (
-                    <li key={item.id} className="rounded-xl border border-zinc-800/80 bg-zinc-900/30 px-3 py-2.5">
+                    <li key={item.nodeId} className="rounded-xl border border-zinc-800/80 bg-zinc-900/30 px-3 py-2.5">
                       <div className="flex items-center gap-2.5">
                         <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
                         <span className="min-w-0 flex-1 truncate text-[12.5px] text-zinc-200">{item.label}</span>
@@ -181,14 +207,14 @@ export function CostAnalysisPanel({ open, onClose }: { open: boolean; onClose: (
                         <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-800">
                           <motion.div
                             initial={{ scaleX: 0 }}
-                            animate={{ scaleX: Math.min(1, lineHourly / Math.max(1e-6, maxLine)) }}
+                            animate={{ scaleX: Math.min(1, lineHourly / maxLine) }}
                             transition={{ duration: 0.5, ease: "easeOut" }}
                             className="h-full w-full origin-left rounded-full"
                             style={{ backgroundColor: item.color }}
                           />
                         </div>
                         <span className="w-44 shrink-0 text-right text-[10px] uppercase tracking-wide text-zinc-600">
-                          {CLOUD_REGIONS.some((r) => r.id === item.region) ? item.region : item.region}                          {item.utilization >= 0
+                          {CLOUD_REGIONS.some((r) => r.id === item.region) ? item.region : item.region}{item.utilization >= 0
                             ? ` · util ${(item.utilization * 100).toFixed(0)}%${idleShare > 0.5 ? ` · ${idleShare.toFixed(2)}/h idle` : ""}`
                             : ""}
                         </span>
@@ -207,12 +233,12 @@ export function CostAnalysisPanel({ open, onClose }: { open: boolean; onClose: (
                   if (totalHourly <= 0) return null;
                   return items
                     .slice()
-                    .sort((a, b) => b.unitCostUsd * b.replicas - a.unitCostUsd * a.replicas)
+                    .sort((a, b) => b.hourlyUsd - a.hourlyUsd)
                     .map((item) => (
                       <div
-                        key={item.id}
-                        style={{ flex: item.unitCostUsd * item.replicas, backgroundColor: item.color }}
-                        title={`${item.label} $${(item.unitCostUsd * item.replicas).toFixed(2)}/h`}
+                        key={item.nodeId}
+                        style={{ flex: item.hourlyUsd, backgroundColor: item.color }}
+                        title={`${item.label} $${item.hourlyUsd.toFixed(2)}/h`}
                       />
                     ));
                 })()}
