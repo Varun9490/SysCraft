@@ -47,7 +47,7 @@ function RegisterHeader({ part }: { part: ConceptRegister }) {
     <div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-mono text-[10px] tabular-nums text-brass-bright">{part.number}</span>
-        <h3 className="text-[16px] font-medium text-content">{part.title}</h3>
+        <h3 className="font-display text-[19px] leading-tight text-content">{part.title}</h3>
         <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-brass-bright">{part.meta}</span>
       </div>
       <p className="mt-2 text-[15px] font-medium leading-relaxed text-content">{part.heading}</p>
@@ -427,19 +427,17 @@ export function LessonAnatomy() {
     <section className="section-container pb-24 pt-20 md:pb-32 md:pt-24">
       <div className="grid gap-10 lg:grid-cols-12 lg:gap-14">
         <ScrollReveal className="lg:col-span-4">
-          <span className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.22em] text-brass-bright">
-            <span className="h-px w-6 bg-brass/70" aria-hidden="true" />
-            How a lesson works
-          </span>
-          <h2 className="mt-4 max-w-sm text-balance text-3xl font-medium tracking-tight text-content md:text-4xl">
+          <span className="kicker">How a lesson works</span>
+          <h2 className="mt-4 max-w-sm text-balance font-display text-[clamp(1.9rem,3.4vw,2.75rem)] leading-[1.08] text-content">
             Four registers. One failure mode.
           </h2>
           <p className="mt-5 max-w-sm text-[14px] leading-relaxed text-content-secondary">
             {CACHE_STAMPEDE_CONCEPT.summary}
           </p>
-          <div className="mt-5 inline-flex rounded-full border border-brass/30 bg-brass/[0.06] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-brass-bright">
+          <p className="mt-5 flex items-baseline gap-3 border-t border-line/70 pt-3 font-mono text-[10px] uppercase tracking-[0.14em] text-content-tertiary">
+            <span className="text-brass">Case</span>
             {CACHE_STAMPEDE_CONCEPT.title}
-          </div>
+          </p>
           <p className="mt-4 max-w-sm font-mono text-[10px] uppercase leading-relaxed tracking-[0.14em] text-content-tertiary">
             {CACHE_STAMPEDE_CONCEPT.logLine}
           </p>
@@ -455,7 +453,7 @@ export function LessonAnatomy() {
         </ScrollReveal>
 
         <ScrollReveal className="lg:col-span-8" delay={0.12}>
-          <div className="rounded-2xl border border-line/70 bg-app/40 p-5 md:p-7">
+          <div className="plate p-5 md:p-7">
             <div className="relative" aria-hidden="true">
               <div className="h-px w-full bg-line/70" />
               <motion.div
@@ -488,14 +486,14 @@ export function LessonAnatomy() {
                   tabIndex={active === index ? 0 : -1}
                   onClick={() => setActive(index)}
                   onKeyDown={(event) => onTabKeyDown(event, index)}
-                  className={`relative rounded-lg px-3 py-3 text-left transition-colors ${
+                  className={`relative border-t px-1 py-3 text-left transition-colors ${
                     active === index
-                      ? "bg-app-raised/70 text-content"
-                      : "text-content-tertiary hover:bg-app-raised/30 hover:text-content-secondary"
+                      ? "border-brass/60 text-content"
+                      : "border-line/60 text-content-tertiary hover:text-content-secondary"
                   }`}
                 >
                   <span className="block font-mono text-[10px] tabular-nums text-brass-bright">{item.number}</span>
-                  <span className="mt-1 block text-[12px] font-medium">{item.title}</span>
+                  <span className="mt-1 block font-display text-[15px] leading-tight">{item.title}</span>
                   {active === index && (
                     <motion.span
                       layoutId="lesson-anatomy-underline"
@@ -517,7 +515,7 @@ export function LessonAnatomy() {
               role="tabpanel"
               aria-labelledby={`anatomy-tab-${active}`}
               tabIndex={0}
-              className="mt-6 h-[720px] overflow-y-auto overscroll-contain rounded-xl border border-line/60 bg-ink/60 p-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass/50 md:h-[640px] md:p-6"
+              className="mt-6 h-[720px] overflow-y-auto overscroll-contain border border-line/60 bg-ink/60 p-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass/50 md:h-[640px] md:p-6"
             >
               <div className="relative h-full min-h-0">
                 {PARTS.map((register, index) => {

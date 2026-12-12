@@ -1,7 +1,7 @@
 'use client';
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, Clock, RefreshCw, ShieldCheck } from "@/components/ui/icons";
 import { findQuizBank } from "@/content/platform/registry";
 import {
@@ -184,6 +184,14 @@ export function QuizDeck() {
   const completedLessons = useLearnerPlatformStore((s) => s.completedLessons);
   const readBlogs = useLearnerPlatformStore((s) => s.readBlogs);
   const visitedTopics = useLearnerPlatformStore((s) => s.visitedTopics);
+  const mastery = useLearnerPlatformStore((s) => s.mastery);
+  // Missed concepts resurfaced by the local SM-2 scheduler are already ranked
+  // into the deck; this count is their transparent explanation. Counting the
+  // additive sm2 records keeps the render pure (no clock read).
+  const resurfacedCount = useMemo(
+    () => Object.values(mastery).filter((record) => record.sm2 !== undefined).length,
+    [mastery],
+  );
 
   useEffect(() => {
     hydrate();
@@ -207,6 +215,13 @@ export function QuizDeck() {
           sooner; nothing is scored or shamed.
         </p>
       </header>
+
+      {hydrated && resurfacedCount > 0 && (
+        <p className="mt-5 rounded-xl border border-brass/30 bg-brass/5 px-4 py-3 text-[12.5px] text-content-secondary">
+          {resurfacedCount} missed idea{resurfacedCount === 1 ? "" : "s"} resurfaced from your local review schedule and
+          placed first in this set.
+        </p>
+      )}
 
       {!hydrated ? (
         <div className="mt-10 rounded-2xl border border-line bg-app-raised p-8 text-[13px] text-content-secondary">

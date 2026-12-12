@@ -8,9 +8,11 @@ import {
   Activity,
   ArrowRight,
   BookOpen,
+  Brain,
   Cpu,
   FileCode2,
   FileText,
+  Flame,
   FlaskConical,
   GraduationCap,
   Gauge,
@@ -21,6 +23,7 @@ import {
   Pause,
   PenSquare,
   Play,
+  RotateCcw,
   Search,
   Shield,
   SlidersHorizontal,
@@ -38,12 +41,14 @@ import { flushPendingCanvasWrite } from "@/store/canvasPersistence";
 import { CostAnalysisPanel } from "@/components/canvas/CostAnalysisPanel";
 import { InternalSimModal } from "@/components/canvas/InternalSimModal";
 import { NodeInspector } from "@/components/canvas/NodeInspector";
+import { RedTeamPanel } from "@/components/canvas/RedTeamPanel";
 import { RoomSession } from "@/components/room/RoomSession";
 import { IncidentArena } from "@/components/games/IncidentArena";
 import {
   CANVAS_ACTION_EVENT,
   CANVAS_ACTION_PARAM,
   CANVAS_ADD_EVENT,
+  CANVAS_PANELS,
   parseCanvasActionFromSearch,
   parseCanvasActionId,
   parseCanvasPanelAction,
@@ -63,14 +68,28 @@ import { TelemetryDrawer } from "@/components/telemetry/TelemetryDrawer";
 import { TimeTravelScrubber } from "@/components/telemetry/TimeTravelScrubber";
 import { TraceWaterfallModal } from "@/components/telemetry/TraceWaterfallModal";
 import { DesignWorkbench } from "@/components/workbench/DesignWorkbench";
+import { SocraticReviewer } from "@/components/workbench/SocraticReviewer";
 import { BLUEPRINTS } from "@/data/blueprints";
 import { CONTENT_COUNTS } from "@/data/contentManifest";
 import { ENCYCLOPEDIA_MODULES } from "@/data/encyclopediaData";
 import { isSoundEnabled, playToggle, setSoundEnabled } from "@/engine/soundEngine";
 import { useCanvasStore } from "@/store/useCanvasStore";
-import { useSimStore } from "@/store/useSimStore";
+import { simulationStatusLabel, useSimStore } from "@/store/useSimStore";
+import {
+  buildSceneFileJson,
+  encodeSceneShare,
+  type PersistedCanvasState,
+} from "@/store/canvasPersistence";
 
 type PanelId = CanvasPanelId;
+/** Red Team is a workspace-local panel: the shared action catalog stays owned by Shell. */
+type WorkspacePanelId = PanelId | "redteam" | "critic";
+
+const WORKSPACE_PANEL_IDS: ReadonlySet<string> = new Set<string>([
+  ...CANVAS_PANELS.map((panel) => panel.id),
+  "redteam",
+  "critic",
+]);
 
 type TabId = "resources" | "blueprints" | "learn" | "tools";
 
@@ -105,17 +124,52 @@ function slugifySceneName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "untitled";
 }
 
-/** Read-only /s link, mirroring the canvas toolbar's Share action. */
+/** Same bounded codec and custom-resource policy as the canvas Share action. */
+function workspaceSceneState(): PersistedCanvasState {
+  const state = useCanvasStore.getState();
+  return {
+    nodes: state.nodes,
+    edges: state.edges,
+    sceneName: state.sceneName,
+    edgeStyle: state.edgeStyle,
+    semanticZoomLevel: state.semanticZoomLevel,
+  };
+}
+
+function announceWorkspaceScene(message: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("syscraft:scene-notice", { detail: { message } }));
+}
+
 function copyShareLink(): void {
   if (typeof window === "undefined") return;
-  const payload = useCanvasStore.getState().serializeScene();
-  if (!payload) return;
-  const url = `${window.location.origin}/s#${payload}`;
+  const result = encodeSceneShare(workspaceSceneState());
+  if (!result.ok || !result.encoded) {
+    // Oversized scenes fall back to the canonical JSON file, never a huge URL.
+    try {
+      const state = useCanvasStore.getState();
+      const json = buildSceneFileJson(workspaceSceneState());
+      downloadTextFile(`syscraft-${slugifySceneName(state.sceneName)}.syscraft.json`, json);
+      announceWorkspaceScene(
+        `${result.reason ?? "This scene could not be shared."} A JSON file was exported instead.`,
+      );
+    } catch {
+      announceWorkspaceScene(result.reason ?? "This scene could not be shared.");
+    }
+    return;
+  }
+  const url = `${window.location.origin}/s#${result.encoded}`;
+  const kb = (url.length / 1024).toFixed(1);
+  const customNote = result.envelope && result.envelope.customResourceIds.length > 0
+    ? " Custom primitives are id-only — definitions are not in the link."
+    : "";
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     navigator.clipboard.writeText(url).then(
-      () => undefined,
-      () => undefined,
+      () => announceWorkspaceScene(`Share link copied (${kb} KB).${customNote}`),
+      () => announceWorkspaceScene(`Share link is ${kb} KB — clipboard was blocked.${customNote}`),
     );
+  } else {
+    announceWorkspaceScene(`Share link is ${kb} KB — clipboard unavailable.${customNote}`);
   }
 }
 
@@ -130,39 +184,49 @@ const API_NODE_RESOURCE_IDS = new Set([
 
 function SimMetrics() {
   const running = useSimStore((s) => s.running);
+  const started = useSimStore((s) => s.started);
+  const paused = useSimStore((s) => s.paused);
+  const status = simulationStatusLabel(started, running, paused);
   const rps = useSimStore((s) => s.requestRps);
   const p99 = useSimStore((s) => s.worstNodeP99Ms);
-  const errorRate = useSimStore((s) => s.nodeErrorRatio);
-  const requestErrorRate = useSimStore((s) => s.requestErrorRate);
+  const errorRate = useSimStore((s) => s.requestErrorRate);
   const cost = useSimStore((s) => s.totalCostPerHourUsd);
 
   const errorTone = errorRate >= 0.05 ? "text-red-400" : errorRate >= 0.01 ? "text-amber-300" : "text-emerald-300";
+  const statusTitle =
+    status === "stopped"
+      ? "Simulation stopped — no live telemetry"
+      : status === "paused"
+        ? "Simulation paused with engine state retained"
+        : "Simulation running live";
 
   return (
-    <div className="hidden items-center gap-4 text-[12px] tabular-nums text-zinc-400 xl:flex">
-      <span className="inline-flex items-center gap-1.5">
-        <span className={`h-1.5 w-1.5 rounded-full ${running ? "animate-pulse bg-emerald-400" : "bg-zinc-600"}`} />
-        {running ? "live" : "paused"}
+    <div
+      className="hidden items-center gap-3 text-[12px] tabular-nums text-zinc-400 xl:flex"
+      aria-label="Live simulation summary"
+    >
+      <span className="inline-flex items-center gap-1.5" title={statusTitle}>
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            status === "live" ? "animate-pulse bg-emerald-400" : status === "paused" ? "bg-amber-400" : "bg-zinc-600"
+          }`}
+        />
+        <span className="capitalize text-zinc-300">{status}</span>
       </span>
-      <span title="Path-aware entry requests per second">
+      <span title="accepted req/s is entry admission, before downstream outcomes">
         <span className="text-zinc-500">req/s </span>
         {rps >= 1000 ? `${(rps / 1000).toFixed(1)}k` : rps.toFixed(0)}
       </span>
-      <span title="Maximum per-node p99 — not an end-to-end request percentile">
-        <span className="text-zinc-500">worst p99 </span>
+      <span title="Worst per-node p99 — not an end-to-end request percentile">
+        <span className="text-zinc-500">p99 </span>
         {p99.toFixed(0)}ms
       </span>
-      <span className={errorTone} title="Arrival-weighted aggregate node error ratio">
-        <span className="text-zinc-500">node err </span>
+      <span className={errorTone} title="Unique entry/path failure rate: demand minus terminal and cache-hit service">
+        <span className="text-zinc-500">err </span>
         {(errorRate * 100).toFixed(2)}%
       </span>
-      <span className={errorTone} title="End-to-end request error rate derived from terminal demand">
-        <span className="text-zinc-500">req err </span>
-        {(requestErrorRate * 100).toFixed(2)}%
-      </span>
-      <span>
-        <span className="text-zinc-500">cost </span>
-        ${cost.toFixed(2)}/h
+      <span title="Estimated spend per hour at current replicas and load">
+        <span className="text-zinc-500">cost </span>${cost.toFixed(2)}/h
       </span>
     </div>
   );
@@ -242,11 +306,13 @@ function LearnPanel({ onOpenModule }: { onOpenModule: (moduleId: string) => void
 }
 
 const TOOL_PANELS: Array<{
-  id: PanelId;
+  id: WorkspacePanelId;
   label: string;
   description: string;
   Icon: typeof Activity;
 }> = [
+  { id: "redteam", label: "Canvas Red Team", description: "7 attacks vs your topology", Icon: Swords },
+  { id: "critic", label: "BYOK Staff Reviewer", description: "Opt-in, 2–3 topology questions", Icon: Brain },
   { id: "workbench", label: "Design Workbench", description: "6-step interview flow", Icon: PenSquare },
   { id: "telemetry", label: "Telemetry", description: "Live node metrics & SLOs", Icon: Activity },
   { id: "traces", label: "Trace Waterfall", description: "OTel-style request spans", Icon: Waves },
@@ -258,7 +324,7 @@ const TOOL_PANELS: Array<{
   { id: "costs", label: "Cost Analysis", description: "Your price × replicas, live idle spend", Icon: Gauge },
 ];
 
-function ToolsPanel({ onOpenPanel }: { onOpenPanel: (id: PanelId) => void }) {
+function ToolsPanel({ onOpenPanel }: { onOpenPanel: (id: WorkspacePanelId) => void }) {
   return (
     <div className="h-full overflow-y-auto overscroll-contain p-3">
       <div className="grid grid-cols-2 gap-2">
@@ -332,6 +398,20 @@ function ToolsPanel({ onOpenPanel }: { onOpenPanel: (id: PanelId) => void }) {
           <Swords size={16} className="text-sky-300" />
           <span className="text-[12.5px] font-medium text-zinc-200">Play Modes</span>
         </Link>
+        <Link
+          href="/explainers"
+          className="flex flex-col gap-2 rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-3 transition-colors hover:border-zinc-700 hover:bg-zinc-800/60"
+        >
+          <Waves size={16} className="text-violet-300" />
+          <span className="text-[12.5px] font-medium text-zinc-200">Animated Explainers</span>
+        </Link>
+        <Link
+          href="/survival"
+          className="flex flex-col gap-2 rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-3 transition-colors hover:border-zinc-700 hover:bg-zinc-800/60"
+        >
+          <Flame size={16} className="text-emerald-300" />
+          <span className="text-[12.5px] font-medium text-zinc-200">Server Survival</span>
+        </Link>
       </div>
       <p className="mt-4 px-1 text-[10.5px] uppercase tracking-[0.14em] text-zinc-600">Architect & Enterprise</p>
       <div className="mt-2 grid grid-cols-2 gap-2">
@@ -371,8 +451,11 @@ function ToolsPanel({ onOpenPanel }: { onOpenPanel: (id: PanelId) => void }) {
 export default function CleanWorkspaceShell() {
   const router = useRouter();
   const [tab, setTab] = useState<TabId>("resources");
-  const [panel, setPanel] = useState<PanelId | null>(null);
+  const [panel, setPanel] = useState<WorkspacePanelId | null>(null);
+  const [sceneNotice, setSceneNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [xRayOpen, setXRayOpen] = useState(false);
+  const [transportOpen, setTransportOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(() =>
     typeof window === 'undefined' ? true : isSoundEnabled(),
   );
@@ -394,6 +477,7 @@ export default function CleanWorkspaceShell() {
     return window.matchMedia("(max-width: 1023px)").matches;
   });
   const selectedNodeId = useCanvasStore((s) => s.selectedNodeId);
+  const sceneName = useCanvasStore((s) => s.sceneName);
   // Requests that arrived before `hydrated` flipped. Replayed once the
   // persisted topology (and any blueprint handoff) is in place.
   const pendingRequestsRef = useRef<PendingCanvasRequest[]>([]);
@@ -654,6 +738,15 @@ export default function CleanWorkspaceShell() {
   }, []);
 
   useEffect(() => {
+    if (!transportOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTransportOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [transportOpen]);
+
+  useEffect(() => {
     try {
       window.localStorage?.setItem("syscraft.railWidth", String(railWidth));
     } catch {
@@ -753,17 +846,35 @@ export default function CleanWorkspaceShell() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const openPanel = (id: PanelId) => {
+  const openPanel = (id: WorkspacePanelId) => {
     setPanel((current) => (current === id ? null : id));
   };
 
   useEffect(() => {
     const onOpenPanel = (event: Event) => {
-      const detail = (event as CustomEvent<{ panel?: PanelId }>).detail;
-      if (detail?.panel) setPanel(detail.panel);
+      const detail = (event as CustomEvent<{ panel?: unknown }>).detail;
+      const candidate = detail?.panel;
+      if (typeof candidate === "string" && WORKSPACE_PANEL_IDS.has(candidate)) {
+        setPanel(candidate as WorkspacePanelId);
+      }
     };
     window.addEventListener("syscraft:open-panel", onOpenPanel);
     return () => window.removeEventListener("syscraft:open-panel", onOpenPanel);
+  }, []);
+
+  useEffect(() => {
+    const onNotice = (event: Event) => {
+      const message = (event as CustomEvent<{ message?: unknown }>).detail?.message;
+      if (typeof message !== "string") return;
+      setSceneNotice(message);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = setTimeout(() => setSceneNotice(null), 5200);
+    };
+    window.addEventListener("syscraft:scene-notice", onNotice);
+    return () => {
+      window.removeEventListener("syscraft:scene-notice", onNotice);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    };
   }, []);
 
   const openModule = (moduleId: string) => {
@@ -805,7 +916,8 @@ export default function CleanWorkspaceShell() {
     >
       <SoundBridge />
 
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800/80 bg-zinc-950/90 px-3 backdrop-blur">
+      <header className="relative z-50 flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800/80 bg-zinc-950/90 px-3 backdrop-blur">
+        <h1 className="sr-only">{sceneName} — architecture canvas workspace</h1>
         <Link href="/" className="flex items-center gap-2 text-zinc-200 transition-colors hover:text-zinc-50">
           <LogoMark size={20} />
           <span className="text-[13px] font-semibold tracking-tight">
@@ -813,7 +925,9 @@ export default function CleanWorkspaceShell() {
           </span>
         </Link>
         <span className="h-4 w-px bg-zinc-800" />
-        <span className="hidden text-[13px] text-zinc-400 sm:inline">Freeform Workspace</span>
+        <span className="hidden max-w-[220px] truncate text-[13px] text-zinc-400 sm:inline" title="Current scene name">
+          {sceneName}
+        </span>
 
         <button
           type="button"
@@ -873,86 +987,154 @@ export default function CleanWorkspaceShell() {
             {running ? "Pause" : paused ? "Resume" : "Run"}
           </button>
 
-          <div className="hidden items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/60 px-2 py-1 text-[11px] tabular-nums text-zinc-400 lg:flex" aria-label="Simulation transport">
+          <div className="relative">
             <button
               type="button"
-              onClick={() => useSimStore.getState().stepSimulation()}
-              disabled={!started}
-              title="Advance exactly one 50ms tick"
-              className="rounded px-1.5 py-0.5 font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+              onClick={() => setTransportOpen((open) => !open)}
+              aria-expanded={transportOpen}
+              aria-label="Simulation controls"
+              title="Simulation controls — DVR step, speed, load, reset, X-Ray, sound"
+              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                transportOpen ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+              }`}
             >
-              Step
+              <SlidersHorizontal size={15} />
             </button>
-            <span className="h-3 w-px bg-zinc-800" />
-            {([0.25, 1, 2] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => setSpeed(value)}
-                aria-pressed={speed === value}
-                title={`${value}× simulation speed`}
-                className={`rounded px-1.5 py-0.5 ${
-                  speed === value ? "bg-sky-500/20 text-sky-300" : "text-zinc-400 hover:bg-zinc-800"
-                }`}
-              >
-                {value}×
-              </button>
-            ))}
-            <span className="h-3 w-px bg-zinc-800" />
-            <label className="flex items-center gap-1" title="Global load factor — carried as topology metadata, nodes are never mutated">
-              load
-              <input
-                type="range"
-                min={0.1}
-                max={5}
-                step={0.1}
-                value={scaleFactor}
-                onChange={(e) => setScale(Number(e.target.value))}
-                className="w-20"
-                aria-label="Global load factor"
-              />
-              <span className="w-7 text-right text-zinc-200">{scaleFactor.toFixed(1)}×</span>
-            </label>
-            <button
-              type="button"
-              onClick={() => useSimStore.getState().stopSimulation()}
-              disabled={!started}
-              title="Destructive stop — clear queues, cache, circuits and tick state"
-              className="rounded px-1.5 py-0.5 text-zinc-400 hover:bg-red-500/15 hover:text-red-300 disabled:opacity-40"
-            >
-              Reset
-            </button>
+            <AnimatePresence initial={false}>
+              {transportOpen && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Close simulation controls"
+                    onClick={() => setTransportOpen(false)}
+                    className="fixed inset-0 z-40 cursor-default"
+                    tabIndex={-1}
+                  />
+                  <motion.div
+                    initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute right-0 top-full z-50 mt-2 w-[296px] rounded-xl border border-zinc-800 bg-zinc-950 p-3 shadow-2xl"
+                  >
+                    <p className="mb-2 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-zinc-500">
+                      Simulation controls
+                    </p>
+
+                    <div className="flex items-center justify-between gap-2 border-b border-zinc-800/70 pb-2">
+                      <span className="text-[11.5px] text-zinc-300">DVR step <span className="text-zinc-500">(50 ms frame)</span></span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => useSimStore.getState().stepBackSimulation()}
+                          disabled={!started}
+                          title="Step back one recorded 50ms DVR frame"
+                          className="rounded-md border border-zinc-800 px-2 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+                        >
+                          −1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => useSimStore.getState().stepSimulation(1)}
+                          disabled={!started}
+                          title="Advance exactly one 50ms tick or recorded replay frame"
+                          className="rounded-md border border-zinc-800 px-2 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+                        >
+                          +1
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 border-b border-zinc-800/70 py-2">
+                      <span className="text-[11.5px] text-zinc-300">Speed</span>
+                      <div className="flex items-center gap-1">
+                        {([0.25, 1, 2] as const).map((value) => (
+                          <button
+                            key={value}
+                            type="button"
+                            onClick={() => setSpeed(value)}
+                            aria-pressed={speed === value}
+                            title={`${value}× simulation speed`}
+                            className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
+                              speed === value ? "bg-sky-500/20 text-sky-300" : "text-zinc-400 hover:bg-zinc-800"
+                            }`}
+                          >
+                            {value}×
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 border-b border-zinc-800/70 py-2">
+                      <label className="text-[11.5px] text-zinc-300" htmlFor="sim-load" title="Global load factor — carried as topology metadata, nodes are never mutated">
+                        Load
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          id="sim-load"
+                          type="range"
+                          min={0.1}
+                          max={5}
+                          step={0.1}
+                          value={scaleFactor}
+                          onChange={(e) => setScale(Number(e.target.value))}
+                          className="w-24"
+                          aria-label="Global load factor"
+                        />
+                        <span className="w-8 text-right text-[11px] tabular-nums text-zinc-300">{scaleFactor.toFixed(1)}×</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 border-b border-zinc-800/70 py-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setXRayOpen((value) => !value);
+                          useSimStore.getState().armXRay(false);
+                        }}
+                        aria-pressed={xRayOpen}
+                        title="Packet X-Ray — inspect deterministic packets and drop reasons"
+                        className={`flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md border text-[11.5px] font-medium transition-colors ${
+                          xRayOpen
+                            ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                            : "border-zinc-800 text-zinc-300 hover:bg-zinc-800"
+                        }`}
+                      >
+                        <Zap size={12} /> X-Ray
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !soundOn;
+                          setSoundOn(next);
+                          setSoundEnabled(next);
+                        }}
+                        title="Toggle procedural audio"
+                        className="flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md border border-zinc-800 text-[11.5px] text-zinc-300 hover:bg-zinc-800"
+                      >
+                        {soundOn ? <Volume2 size={12} /> : <VolumeX size={12} />} Sound
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => useSimStore.getState().stopSimulation()}
+                        disabled={!started}
+                        title="Destructive stop — clear queues, cache, circuits and tick state"
+                        className="flex h-7 items-center gap-1.5 rounded-md border border-zinc-800 px-2 text-[11.5px] text-zinc-300 hover:border-red-500/50 hover:text-red-300 disabled:opacity-40"
+                      >
+                        <RotateCcw size={12} /> Reset
+                      </button>
+                      <span className="text-right text-[10px] leading-tight text-zinc-500" title="Synthetic simulation for learning, not a performance benchmark">
+                        Demo model, not a benchmark
+                      </span>
+                    </div>
+                  </motion.div>
+                </>
+              )}
+            </AnimatePresence>
           </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setXRayOpen((value) => !value);
-              useSimStore.getState().armXRay(false);
-            }}
-            title="Packet X-Ray — inspect deterministic packets and drop reasons"
-            aria-pressed={xRayOpen}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2 text-[12px] font-medium transition-colors ${
-              xRayOpen
-                ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
-                : "border-zinc-700 bg-zinc-900/70 text-zinc-300 hover:bg-zinc-800"
-            }`}
-          >
-            <Zap size={13} /> <span className="hidden sm:inline">X-Ray</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const next = !soundOn;
-              setSoundOn(next);
-              setSoundEnabled(next);
-            }}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
-            title="Toggle procedural audio"
-          >
-            {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
-          </button>
 
           <button
             type="button"
@@ -1131,6 +1313,9 @@ export default function CleanWorkspaceShell() {
       <IncidentArena open={panel === "arena"} onClose={() => setPanel(null)} />
       <InternalSimModal open={panel === "sims"} onClose={() => setPanel(null)} />
       {panel === "costs" && <CostAnalysisPanel open onClose={() => setPanel(null)} />}
+      {panel === "redteam" && <RedTeamPanel open onClose={() => setPanel(null)} />}
+      {/* Disabled until explicitly opted in; no request on mount or route change. */}
+      {panel === "critic" && <SocraticReviewer open onClose={() => setPanel(null)} />}
       {xRayOpen && (
         <PacketXRayDrawer
           open
@@ -1139,6 +1324,14 @@ export default function CleanWorkspaceShell() {
             useSimStore.getState().armXRay(false);
           }}
         />
+      )}
+      {sceneNotice && (
+        <div
+          role="status"
+          className="fixed left-1/2 top-16 z-[70] max-w-[min(92vw,520px)] -translate-x-1/2 rounded-lg border border-zinc-700 bg-zinc-900/95 px-3 py-2 text-center text-[12px] text-zinc-200 shadow-2xl"
+        >
+          {sceneNotice}
+        </div>
       )}
     </main>
   );

@@ -7,6 +7,7 @@ import { ENCYCLOPEDIA_MODULES } from '@/data/encyclopediaData';
 import type { EncyclopediaModule } from '@/types/encyclopedia';
 import type { FsrsRating } from '@/engine/fsrsScheduler';
 import { retrievability } from '@/engine/fsrsScheduler';
+import { isSm2Due, type Sm2Card } from '@/engine/sm2Scheduler';
 import {
   DEFAULT_PRACTICE_SETTINGS,
   loadPracticeHistory,
@@ -45,6 +46,15 @@ const GRADES: Array<{ rating: FsrsRating; label: string; hint: string; tone: str
   { rating: 4, label: 'Easy', hint: 'trivial', tone: 'border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/10' },
 ];
 
+/** Human label for a resurfaced SM-2 card identity. */
+function resurfacedLabel(cardId: string): string {
+  const [, source, ...rest] = cardId.split(':');
+  const id = rest.join(':');
+  if (source === 'concept') return `Concept · ${id}`;
+  if (source === 'lab-slo') return `Lab SLO · ${id}`;
+  return `Security layer · ${id}`;
+}
+
 function buildItemIndex(): Map<string, ReviewItem> {
   const index = new Map<string, ReviewItem>();
   for (const module of ENCYCLOPEDIA_MODULES) {
@@ -75,7 +85,9 @@ function buildItemIndex(): Map<string, ReviewItem> {
 export function PracticeRunner() {
   const cards = useLearningStore((s) => s.cards);
   const cardModule = useLearningStore((s) => s.cardModule);
+  const sm2Cards = useLearningStore((s) => s.sm2Cards);
   const review = useLearningStore((s) => s.review);
+  const reviewSm2Card = useLearningStore((s) => s.reviewSm2Card);
   const ensureCard = useLearningStore((s) => s.ensureCard);
   const hydrateFromDb = useLearningStore((s) => s.hydrateFromDb);
   const [hydrated, setHydrated] = useState(false);
@@ -143,6 +155,19 @@ export function PracticeRunner() {
       .filter((card) => itemIndex.has(card.cardId) && new Date(card.due).getTime() > nowMs)
       .sort((a, b) => new Date(a.due).getTime() - new Date(b.due).getTime())[0];
   }, [cards, itemIndex, today]);
+
+  /** Missed concepts, failed lab SLOs and breached layers resurface here. */
+  const resurfaced = useMemo(() => {
+    const nowMs = today.getTime();
+    return Object.values(sm2Cards)
+      .filter((card) => isSm2Due(card, nowMs))
+      .sort((a, b) => a.dueAt - b.dueAt)
+      .slice(0, 12);
+  }, [sm2Cards, today]);
+
+  const gradeResurfaced = (card: Sm2Card, grade: number) => {
+    reviewSm2Card(card.cardId, grade);
+  };
 
   const current = sessionActive && !finished && sessionQueue[index] ? cards[sessionQueue[index]] : undefined;
   const currentItem = current ? itemIndex.get(current.cardId) : undefined;
@@ -228,6 +253,11 @@ export function PracticeRunner() {
           <span className="rounded-full border border-zinc-700 px-3 py-1 text-[12px] text-zinc-400">
             {totalTracked} items tracked
           </span>
+          {resurfaced.length > 0 && (
+            <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-[12px] font-semibold text-amber-300">
+              {resurfaced.length} resurfaced
+            </span>
+          )}
         </div>
       </header>
 
@@ -453,6 +483,45 @@ export function PracticeRunner() {
               </div>
             </div>
           )}
+        </section>
+      )}
+
+      {hydrated && resurfaced.length > 0 && (
+        <section className="rounded-2xl border border-amber-500/40 bg-amber-500/5 p-6" aria-label="Resurfaced reviews">
+          <h2 className="text-[13px] font-semibold uppercase tracking-[0.14em] text-amber-300">Back for review</h2>
+          <p className="mt-2 text-[12.5px] leading-relaxed text-zinc-400">
+            Missed concepts, failed lab SLOs and breached security layers return here on a local SM-2 schedule.
+            Grading a card re-schedules it; nothing is shared or uploaded.
+          </p>
+          <ul className="mt-4 grid gap-2 sm:grid-cols-2">
+            {resurfaced.map((card) => (
+              <li
+                key={card.cardId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-zinc-950/60 px-3 py-2"
+              >
+                <span className="text-[12.5px] font-medium text-zinc-200">{resurfacedLabel(card.cardId)}</span>
+                <span className="text-[11px] text-zinc-500">
+                  {card.lapses} lapse{card.lapses === 1 ? '' : 's'} · EF {card.ease.toFixed(2)}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => gradeResurfaced(card, 1)}
+                    className="rounded-md border border-rose-500/40 px-2 py-1 text-[11.5px] text-rose-300 hover:bg-rose-500/10"
+                  >
+                    Not yet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => gradeResurfaced(card, 4)}
+                    className="rounded-md border border-emerald-500/40 px-2 py-1 text-[11.5px] text-emerald-300 hover:bg-emerald-500/10"
+                  >
+                    Recalled
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

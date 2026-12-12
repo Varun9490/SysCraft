@@ -3,9 +3,9 @@ import { SiteChrome } from "@/components/nav/SiteChrome";
 import { SecurityHubContent } from "@/components/security/SecurityHubContent";
 
 export const metadata: Metadata = {
-  title: "Security architecture & CVE threat intelligence",
+  title: "Security architecture, breach paths & CVE threat intelligence",
   description:
-    "Audit your SysCraft canvas against zero-trust architecture checks, model STRIDE threats, and map live infrastructure CVEs onto the primitives that carry them — with one-click blast-radius simulation and defense-in-depth patching.",
+    "Audit your SysCraft canvas against zero-trust architecture checks, replay seven deterministic attack profiles across seven animated defense layers, and map live infrastructure CVEs onto the primitives that carry them.",
 };
 
 export default function SecurityPage() {

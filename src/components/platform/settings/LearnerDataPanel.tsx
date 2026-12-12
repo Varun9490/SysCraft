@@ -151,6 +151,8 @@ export function LearnerDataPanel() {
         const store = useCanvasStore.getState();
         store.replaceTopology(result.scene.nodes as CanvasFlowNode[], result.scene.edges as CanvasFlowEdge[]);
         store.setSceneName(result.name ?? "Untitled system");
+        store.setEdgeStyle(result.edgeStyle ?? "smoothstep");
+        store.setSemanticZoomLevel(result.semanticZoomLevel ?? 2);
         setStatus(
           `Imported “${result.name}” (${result.scene.nodes.length} nodes, ${result.scene.edges.length} edges). ` +
             (result.warnings.length > 0 ? result.warnings[0] : "Scene name and topology restored."),

@@ -250,6 +250,19 @@ export function ScaleScrubber({
             </div>
           ))}
         </div>
+        {model.retiredComponents.length > 0 && (
+          <p className="mt-3 border-t border-line/70 pt-3 text-[11px] leading-relaxed text-content-tertiary">
+            Retired at this stage:{' '}
+            {model.retiredComponents
+              .map((component) =>
+                component.supersededBy
+                  ? `${component.name} → ${component.supersededBy}`
+                  : component.name,
+              )
+              .join(' · ')}
+            .
+          </p>
+        )}
       </div>
 
       <div className="mt-5 rounded-xl border border-brass/25 bg-brass/[0.05] p-4" aria-live="polite">
@@ -261,14 +274,18 @@ export function ScaleScrubber({
         </p>
         <p className="mt-2 text-[12px] leading-relaxed text-content-secondary">{model.evolution.action}</p>
         <p className="mt-2 text-[11px] leading-relaxed text-content-tertiary">
-          Next bottleneck: {model.evolution.nextBottleneck}.
+          Next bottleneck: {model.evolution.nextBottleneck} (
+          {model.evolution.nextBottleneckSaturated ? 'saturated at the next jump' : 'tightest active headroom'},{' '}
+          {Math.round(model.evolution.nextBottleneckUtilization * 100)}% of ceiling).
         </p>
       </div>
 
       <p className="sr-only" aria-live="polite">
         {`${formatScaleCount(dau)} daily active users, peak ${formatScaleCount(model.peakRps)} requests per second. ${
           saturated ? `First saturated component: ${saturated.name}.` : 'No component saturated.'
-        } Next jump to ${formatScaleCount(model.evolution.nextDau)} daily active users.`}
+        } Next jump to ${formatScaleCount(model.evolution.nextDau)} daily active users; next bottleneck: ${
+          model.evolution.nextBottleneck
+        }.`}
       </p>
       <span className="sr-only">Range spans {MIN_DAU} to {MAX_DAU} daily active users.</span>
     </section>

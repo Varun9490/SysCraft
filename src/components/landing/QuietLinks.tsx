@@ -3,32 +3,28 @@
 import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowRight } from "@/components/ui/icons";
-import {
-  BentoItem,
-  InteractiveBento,
-  ScrollReveal,
-} from "@/components/ui/interactive";
+import { ScrollReveal } from "@/components/ui/interactive";
 
 const LINKS = [
   {
     href: "/blogs",
     label: "Engineering blogs",
     note: "Long-form reads behind the designs",
-    tag: "01 · READ",
+    tag: "01 · Read",
     kind: "notes" as const,
   },
   {
     href: "/quiz",
     label: "Recall quiz",
     note: "A few questions drawn from what you have seen",
-    tag: "02 · CHECK",
+    tag: "02 · Check",
     kind: "quiz" as const,
   },
   {
     href: "/labs",
     label: "Interactive sandbox",
     note: "An empty canvas and a set of constraints",
-    tag: "03 · BUILD",
+    tag: "03 · Build",
     kind: "sandbox" as const,
   },
 ] as const;
@@ -98,49 +94,45 @@ function MiniDiagram({ kind }: { kind: (typeof LINKS)[number]["kind"] }) {
   );
 }
 
+/**
+ * Three secondary entrances, set as ledger columns: index tag, title, note,
+ * and a hand-drawn mark. No card chrome, no equal-height boxes.
+ */
 export function QuietLinks() {
   return (
-    <section className="border-y border-line/60 bg-app-raised/20">
+    <section className="border-y border-line/60">
       <div className="section-container py-12 md:py-16">
         <ScrollReveal>
-          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-content-tertiary">
-            Other ways in
-          </p>
+          <p className="kicker">Other ways in</p>
         </ScrollReveal>
 
-        <InteractiveBento className="mt-6">
+        <div className="mt-7 grid gap-x-10 md:grid-cols-3">
           {LINKS.map((link, index) => (
-            <ScrollReveal
-              key={link.href}
-              delay={index * 0.08}
-              y={18}
-              blur={4}
-              className={index === LINKS.length - 1 ? "sm:col-span-2 lg:col-span-1" : ""}
-            >
-              <BentoItem className="h-full">
-                <Link
-                  href={link.href}
-                  className="group flex h-full min-h-[132px] items-center justify-between gap-5 px-5 py-5"
-                >
-                  <div className="min-w-0">
-                    <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-brass/80">
-                      {link.tag}
-                    </span>
-                    <span className="mt-2 block text-[14px] font-medium text-content">{link.label}</span>
-                    <span className="mt-1 block text-[12px] leading-relaxed text-content-tertiary">{link.note}</span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-3">
-                    <MiniDiagram kind={link.kind} />
-                    <ArrowRight
-                      size={16}
-                      className="text-content-tertiary transition-[transform,color] duration-500 group-hover:translate-x-1.5 group-hover:text-brass"
-                    />
-                  </div>
-                </Link>
-              </BentoItem>
+            <ScrollReveal key={link.href} delay={index * 0.08} y={16} blur={0}>
+              <Link
+                href={link.href}
+                className="group flex h-full items-start justify-between gap-4 border-t border-line/70 py-5 transition-colors hover:border-brass/50"
+              >
+                <div className="min-w-0">
+                  <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-brass/80">
+                    {link.tag}
+                  </span>
+                  <span className="mt-2.5 block font-display text-[20px] leading-tight text-content transition-colors group-hover:text-brass-bright">
+                    {link.label}
+                  </span>
+                  <span className="mt-1.5 block max-w-[30ch] text-[12px] leading-relaxed text-content-tertiary">
+                    {link.note}
+                  </span>
+                  <span className="mt-4 inline-flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.16em] text-content-tertiary transition-colors group-hover:text-brass">
+                    Open
+                    <ArrowRight size={11} className="transition-transform duration-300 group-hover:translate-x-0.5" />
+                  </span>
+                </div>
+                <MiniDiagram kind={link.kind} />
+              </Link>
             </ScrollReveal>
           ))}
-        </InteractiveBento>
+        </div>
       </div>
     </section>
   );

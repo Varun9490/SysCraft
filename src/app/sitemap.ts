@@ -60,6 +60,8 @@ export default function sitemap(): MetadataRoute.Sitemap {
     page("/wiki/graph", 0.5),
     page("/practice", 0.7),
     page("/play", 0.7),
+    page("/survival", 0.7),
+    page("/explainers", 0.75),
     page("/interview", 0.7),
     page("/security", 0.7),
     page("/enterprise", 0.65),

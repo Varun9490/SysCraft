@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CURATED_CVE_FEED, CVE_ECOSYSTEMS } from "@/data/cveIntelligence";
-import { mapRawCveToArchitecture, auditCanvasSecurityArchitecture } from "@/engine/cveScanner";
+import {
+  CVE_FEED_LIMITS,
+  mapRawCveToArchitecture,
+  auditCanvasSecurityArchitecture,
+  normalizeCveFeedUrl,
+  isBlockedCveFeedHost,
+  scrapeLiveCveFeed,
+} from "@/engine/cveScanner";
 import { SEED_RESOURCE_MAP } from "@/data/seedResources";
 import { BUILTIN_PLUGINS, runDeclarativePluginRules } from "@/data/pluginsCatalog";
 import { ENTERPRISE_ROLE_TRACKS } from "@/data/enterpriseTracks";
@@ -221,9 +228,18 @@ describe("cveAndPlugins", () => {
       { id: "tun", resourceId: "cloudflare_tunnel", label: "tun" },
       { id: "db", resourceId: "postgres_db", label: "db", overrides: { multiAz: true } },
     ];
+    // Controls must actually precede the threatened hop on a directed path.
+    const hardenedEdges = [
+      edge("rl", "tun"),
+      edge("tun", "waf"),
+      edge("waf", "idp"),
+      edge("idp", "mesh"),
+      edge("mesh", "sec"),
+      edge("sec", "db"),
+    ];
     const unhardenedNodes = [{ id: "db", resourceId: "postgres_db", label: "db" }];
 
-    const hardened = auditCanvasSecurityArchitecture(hardenedNodes, [], CURATED_CVE_FEED);
+    const hardened = auditCanvasSecurityArchitecture(hardenedNodes, hardenedEdges, CURATED_CVE_FEED);
     const unhardened = auditCanvasSecurityArchitecture(unhardenedNodes, [], CURATED_CVE_FEED);
 
     expect(hardened.securityPostureScore).toBeGreaterThan(unhardened.securityPostureScore);
@@ -235,7 +251,7 @@ describe("cveAndPlugins", () => {
         { id: "db", resourceId: "postgres_db", label: "db" },
         { id: "sec", resourceId: "secrets_manager", label: "sec" },
       ],
-      [],
+      [edge("sec", "db")],
       CURATED_CVE_FEED,
     );
     const exposed = mitigated.exposedNodes.find((entry) => entry.nodeId === "db");
@@ -286,5 +302,215 @@ describe("cveAndPlugins", () => {
         expect(labIds.has(labId), `${track.id} lab ${labId}`).toBe(true);
       }
     }
+  });
+});
+
+/* Phase 3: bounded custom CVE feeds. Existing assertions above remain intact. */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function jsonResponse(payload: unknown, status = 200, location: string | null = null): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (key: string) => (key.toLowerCase() === "location" ? location : null) },
+    text: async () => JSON.stringify(payload),
+  } as unknown as Response;
+}
+
+describe("bounded CVE feed ingestion", () => {
+  it("accepts only short credential-free https URLs", () => {
+    expect(normalizeCveFeedUrl("https://services.nvd.nist.gov/rest/json/cves/2.0")).toContain("https://");
+    expect(normalizeCveFeedUrl("http://feed.example/cves.json")).toBeNull();
+    expect(normalizeCveFeedUrl("javascript:alert(1)")).toBeNull();
+    expect(normalizeCveFeedUrl("https://user:pass@feed.example/cves.json")).toBeNull();
+    expect(normalizeCveFeedUrl(`https://feed.example/${"a".repeat(CVE_FEED_LIMITS.maxUrlLength)}`)).toBeNull();
+  });
+
+  it("falls back without fetching when a custom URL is not https", async () => {
+    const fetchSpy = vi.fn(async () => jsonResponse({ vulnerabilities: [] }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const result = await scrapeLiveCveFeed({ customFeedUrl: "http://feed.example/cves.json" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(result.liveScraped).toBe(false);
+    expect(result.items.length).toBe(CURATED_CVE_FEED.length);
+  });
+
+  it("caps redirect hops and rejects non-https redirect targets", async () => {
+    const fetchSpy = vi.fn(async (url: string) => {
+      const hop = new URL(url).searchParams.get("hop") ?? "0";
+      return jsonResponse({}, 302, `https://feed.example/redirect?hop=${Number(hop) + 1}`);
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    const result = await scrapeLiveCveFeed({ customFeedUrl: "https://feed.example/start" });
+    expect(fetchSpy).toHaveBeenCalledTimes(CVE_FEED_LIMITS.maxRedirects + 1);
+    expect(result.liveScraped).toBe(false);
+  });
+
+  it("rejects oversized response bodies before parsing", async () => {
+    const oversized = {
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      body: {
+        getReader: () => ({
+          read: async () => ({ done: false, value: new Uint8Array(CVE_FEED_LIMITS.maxBytes + 1) }),
+        }),
+      },
+    } as unknown as Response;
+    const fetchSpy = vi.fn(async () => oversized);
+    vi.stubGlobal("fetch", fetchSpy);
+    const result = await scrapeLiveCveFeed({ customFeedUrl: "https://feed.example/huge.json" });
+    expect(result.liveScraped).toBe(false);
+    expect(result.items.length).toBe(CURATED_CVE_FEED.length);
+  });
+
+  it("caps the number of imported records", async () => {
+    const payload = {
+      vulnerabilities: Array.from({ length: 60 }, (_, index) => ({
+        id: `CVE-TEST-BOUND-${index}`,
+        description: "Redis Lua cache remote code execution in the wild",
+        cvss: 8.8,
+      })),
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(payload)));
+    const result = await scrapeLiveCveFeed({ customFeedUrl: "https://feed.example/many.json" });
+    expect(result.liveScraped).toBe(true);
+    expect(result.items.length).toBeLessThanOrEqual(
+      CURATED_CVE_FEED.length + CVE_FEED_LIMITS.maxRecords,
+    );
+  });
+
+  it("bounds string lengths when mapping an untrusted raw record", () => {
+    const mapped = mapRawCveToArchitecture({
+      id: "C".repeat(300),
+      description: "Redis cache ".repeat(900),
+      cvss: 7.2,
+    });
+    expect(mapped.id.length).toBeLessThanOrEqual(CVE_FEED_LIMITS.maxIdLength);
+    expect(mapped.summary.length).toBeLessThanOrEqual(CVE_FEED_LIMITS.maxStringLength);
+    expect(mapped.title.length).toBeLessThanOrEqual(150);
+  });
+
+  it("rejects private, loopback, link-local, metadata and IPv6-literal hosts", () => {
+    const blocked = [
+      "http://services.nvd.nist.gov/rest/json/cves/2.0",
+      "https://localhost/cves.json",
+      "https://127.0.0.1/cves.json",
+      "https://10.1.2.3/cves.json",
+      "https://172.16.0.1/cves.json",
+      "https://192.168.1.1/cves.json",
+      "https://169.254.169.254/latest/meta-data/",
+      "https://[::1]/cves.json",
+      "https://[fd00::1]/cves.json",
+      "https://metadata.google.internal/cves.json",
+    ];
+    for (const url of blocked) {
+      expect(normalizeCveFeedUrl(url), url).toBeNull();
+    }
+    expect(isBlockedCveFeedHost("LOCALHOST.")).toBe(true);
+    expect(isBlockedCveFeedHost("::ffff:127.0.0.1")).toBe(true);
+    expect(normalizeCveFeedUrl("https://services.nvd.nist.gov/rest/json/cves/2.0")).not.toBeNull();
+  });
+
+  it("fails closed without fetching a private-network custom feed", async () => {
+    for (const url of ["https://localhost/cves.json", "https://169.254.169.254/latest/meta-data/"]) {
+      const fetchSpy = vi.fn(async () => jsonResponse({ vulnerabilities: [] }));
+      vi.stubGlobal("fetch", fetchSpy);
+      const result = await scrapeLiveCveFeed({ customFeedUrl: url });
+      expect(fetchSpy, url).not.toHaveBeenCalled();
+      expect(result.liveScraped).toBe(false);
+      expect(result.items.length).toBe(CURATED_CVE_FEED.length);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("re-validates every redirect target against the SSRF guard", async () => {
+    const fetchSpy = vi.fn(async (url: string) =>
+      url.includes("public.example")
+        ? jsonResponse({}, 302, "https://169.254.169.254/latest/meta-data/")
+        : jsonResponse({ vulnerabilities: [] }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    const result = await scrapeLiveCveFeed({ customFeedUrl: "https://public.example/feed.json" });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(result.liveScraped).toBe(false);
+    expect(result.items.length).toBe(CURATED_CVE_FEED.length);
+  });
+});
+
+/** A-01: posture and CVE badges must use directed paths, not mere presence. */
+describe("path-aware security posture", () => {
+  const wafOnlyFeed = (() => {
+    const base = CURATED_CVE_FEED.find((item) => item.id === "CVE-2024-10979");
+    if (!base) throw new Error("expected PostgreSQL CVE in the curated feed");
+    return [{ ...base, recommendedDefensePrimitives: ["web_application_firewall"] }];
+  })();
+
+  const nodes = [
+    { id: "gw", resourceId: "api_gateway", label: "gw" },
+    { id: "app", resourceId: "rest_service", label: "app" },
+    { id: "db", resourceId: "postgres_db", label: "db" },
+    { id: "waf", resourceId: "web_application_firewall", label: "waf" },
+  ];
+
+  const wafCheck = (id: string) => {
+    const audit = auditCanvasSecurityArchitecture(nodes, [], wafOnlyFeed);
+    return audit.zeroTrustChecks.find((check) => check.id === id);
+  };
+
+  it("does not credit a WAF stranded on a side branch", () => {
+    const offPathEdges = [edge("gw", "app"), edge("app", "db"), edge("gw", "waf")];
+    const audit = auditCanvasSecurityArchitecture(nodes, offPathEdges, wafOnlyFeed);
+    const check = audit.zeroTrustChecks.find((entry) => entry.id === "perimeter-waf");
+    expect(check?.passed).toBe(false);
+    expect(check?.detail).toContain("not on the directed path");
+
+    const exposure = audit.exposedNodes.find((entry) => entry.nodeId === "db");
+    expect(exposure?.mitigatedByTopology).toBe(false);
+    expect(exposure?.pathVerdict).toMatchObject({
+      passed: false,
+      status: "compromised",
+      residualRisk: "high",
+      blockedAt: null,
+      targetLayerId: "database-storage-secrets",
+    });
+    expect(audit.securityPostureScore).toBeLessThan(80);
+  });
+
+  it("credits a correctly ordered WAF with an exact block layer and zero residual risk", () => {
+    const onPathEdges = [edge("gw", "waf"), edge("waf", "app"), edge("app", "db")];
+    const audit = auditCanvasSecurityArchitecture(nodes, onPathEdges, wafOnlyFeed);
+    const check = audit.zeroTrustChecks.find((entry) => entry.id === "perimeter-waf");
+    expect(check?.passed).toBe(true);
+    expect(check?.detail).toContain("waf-perimeter");
+
+    const exposure = audit.exposedNodes.find((entry) => entry.nodeId === "db");
+    expect(exposure?.mitigatedByTopology).toBe(true);
+    expect(exposure?.pathVerdict).toMatchObject({
+      passed: true,
+      status: "blocked",
+      residualRisk: "none",
+      blockedAt: "waf-perimeter",
+      targetLayerId: "database-storage-secrets",
+    });
+    expect(audit.securityPostureScore).toBeGreaterThan(0);
+  });
+
+  it("does not credit a WAF placed after the threatened database hop", () => {
+    const lateEdges = [edge("gw", "app"), edge("app", "db"), edge("db", "waf")];
+    const audit = auditCanvasSecurityArchitecture(nodes, lateEdges, wafOnlyFeed);
+    const check = audit.zeroTrustChecks.find((entry) => entry.id === "perimeter-waf");
+    expect(check?.passed).toBe(false);
+    const exposure = audit.exposedNodes.find((entry) => entry.nodeId === "db");
+    expect(exposure?.mitigatedByTopology).toBe(false);
+    expect(exposure?.pathVerdict?.blockedAt).toBeNull();
+  });
+
+  it("keeps the presence-only baseline honest when there are no edges", () => {
+    const check = wafCheck("perimeter-waf");
+    expect(check?.passed).toBe(false);
   });
 });

@@ -5,7 +5,7 @@ import { motion } from "framer-motion";
 import { X } from "@/components/ui/icons";
 import { useCanvasStore } from "@/store/useCanvasStore";
 import { useSimStore } from "@/store/useSimStore";
-import { computeTopologyCost, computeTriGauge, finite, type CostLineItem } from "@/engine/costModel";
+import { computeTopologyCost, computeTriGauge, egressNote, finite, type CostLineItem } from "@/engine/costModel";
 import { CLOUD_REGIONS } from "@/data/regionLatency";
 
 /**
@@ -43,9 +43,18 @@ export function CostAnalysisPanel({ open, onClose }: { open: boolean; onClose: (
 
   const cost = useMemo(() => {
     const edgeRps: Record<string, number> = {};
-    for (const edge of topology.edges) edgeRps[edge.id] = finite(edgeFlows[edge.id]?.rps, 0, 0, 1e9);
+    for (const edge of topology.edges) {
+      const measured = edgeFlows[edge.id]?.rps;
+      // Keep unmeasured edges absent so the model can estimate them by weight
+      // and surface the "estimated from edge weights" caption on this card.
+      if (typeof measured === "number" && Number.isFinite(measured)) {
+        edgeRps[edge.id] = finite(measured, 0, 0, 1e9);
+      }
+    }
     return computeTopologyCost(topology, { requestRps: requestRps > 0 ? requestRps : globalRps, edgeRps });
   }, [topology, edgeFlows, requestRps, globalRps]);
+
+  const egressCaption = egressNote(cost.egress);
 
   const gauge = useMemo(
     () =>
@@ -136,20 +145,24 @@ export function CostAnalysisPanel({ open, onClose }: { open: boolean; onClose: (
           <div className="max-h-[62vh] overflow-y-auto px-5 py-4">
             <div className="mb-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {[
-                { k: "Per hour", v: `$${cost.hourlyUsd.toFixed(2)}`, tone: "text-zinc-100" },
-                { k: "Per month", v: `$${Math.round(cost.monthlyUsd).toLocaleString("en-US")}`, tone: "text-brass" },
+                { k: "Per hour", v: `$${cost.hourlyUsd.toFixed(2)}`, tone: "text-zinc-100", note: "" },
+                { k: "Per month", v: `$${Math.round(cost.monthlyUsd).toLocaleString("en-US")}`, tone: "text-brass", note: "" },
                 {
                   k: "Live entry RPS",
                   v: requestRps > 0 || globalRps > 0 ? Math.round(requestRps > 0 ? requestRps : globalRps).toLocaleString("en-US") : simIdle(totalCostPerHourUsd, totalHourly),
                   tone: "text-sky-300",
+                  note: "",
                 },
-                { k: "Per 1M requests", v: `$${cost.usdPerMillionRequests.toFixed(2)}`, tone: "text-zinc-200" },
-                { k: "Cross-AZ / egress", v: `$${cost.egress.usdPerHour.toFixed(2)}/h`, tone: "text-violet-300" },
-                { k: "LLM tokens", v: `$${cost.tokens.usdPerHour.toFixed(2)}/h`, tone: "text-emerald-300" },
+                { k: "Per 1M requests", v: `$${cost.usdPerMillionRequests.toFixed(2)}`, tone: "text-zinc-200", note: "" },
+                { k: "Cross-AZ / egress", v: `$${cost.egress.usdPerHour.toFixed(2)}/h`, tone: "text-violet-300", note: egressCaption },
+                { k: "LLM tokens", v: `$${cost.tokens.usdPerHour.toFixed(2)}/h`, tone: "text-emerald-300", note: "" },
               ].map((card) => (
                 <div key={card.k} className="rounded-xl border border-zinc-800 bg-zinc-900/40 px-3.5 py-3">
                   <p className="text-[10.5px] uppercase tracking-[0.14em] text-zinc-500">{card.k}</p>
                   <p className={`mt-1 text-[19px] font-semibold tabular-nums ${card.tone}`}>{card.v}</p>
+                  {card.note && (
+                    <p className="mt-1 text-[9.5px] leading-tight text-zinc-400" title={card.note}>{card.note}</p>
+                  )}
                 </div>
               ))}
             </div>
@@ -163,7 +176,12 @@ export function CostAnalysisPanel({ open, onClose }: { open: boolean; onClose: (
                 <div key={k} className="min-w-0 flex-1">
                   <div className="flex items-baseline justify-between gap-1">
                     <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500">{k}</span>
-                    <span className="text-[11px] font-semibold tabular-nums text-zinc-200">{axis.score}</span>
+                    <span className="flex items-center gap-1">
+                      {axis.notScored && (
+                        <span className="text-[8.5px] font-semibold uppercase tracking-wide text-amber-400">not scored</span>
+                      )}
+                      <span className="text-[11px] font-semibold tabular-nums text-zinc-200">{axis.score}</span>
+                    </span>
                   </div>
                   <div className="mt-1 h-1 overflow-hidden rounded-full bg-zinc-800">
                     <div
@@ -171,6 +189,7 @@ export function CostAnalysisPanel({ open, onClose }: { open: boolean; onClose: (
                       style={{ width: `${axis.score}%` }}
                     />
                   </div>
+                  <p className="mt-1 truncate text-[9.5px] text-zinc-500" title={axis.label}>{axis.label}</p>
                 </div>
               ))}
             </div>

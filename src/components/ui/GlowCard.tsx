@@ -15,10 +15,10 @@ export function GlowCard({
 }) {
   return (
     <motion.div
-      whileHover={hoverable ? { y: -4 } : undefined}
+      whileHover={hoverable ? { y: -2 } : undefined}
       transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-      className={`group relative overflow-hidden rounded-2xl border border-zinc-800/80 bg-zinc-900/45 ${
-        hoverable ? "transition-colors hover:border-zinc-700" : ""
+      className={`group relative overflow-hidden border border-line/80 bg-app/35 ${
+        hoverable ? "transition-colors hover:border-brass/40" : ""
       } ${className}`}
     >
       {hoverable && (

@@ -1,6 +1,7 @@
 import type { Edge, Node } from "@xyflow/react";
-import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from "lz-string";
+import { compressToEncodedURIComponent } from "lz-string";
 import { SEED_RESOURCES } from "@/data/seedResources";
+import { boundedDecompressFromEncodedURIComponent } from "@/lib/boundedLz";
 import { getCustomResource } from "@/store/customResourceRegistry";
 import type { ResourceNodeData, ResourceOverrides } from "@/types/resource";
 import type { StateStorage } from "zustand/middleware";
@@ -30,6 +31,19 @@ export const MAX_PERSISTED_NODES = 200;
 export const MAX_PERSISTED_EDGES = 400;
 export const MAX_SCENE_ENCODED_CHARS = 256_000;
 export const MAX_SCENE_DECODED_CHARS = 1_000_000;
+
+/**
+ * Share links are unencrypted by design: the entire design lives in the URL
+ * fragment. Every entry point that creates, copies, or previews a link must
+ * show this warning persistently — not only in a transient toast.
+ */
+export const SHARE_PRIVACY_WARNING =
+  "Not encrypted — anyone with the URL can read the design; do not include secrets.";
+
+/** Append the persistent privacy warning to a share-copy announcement. */
+export function withSharePrivacyWarning(message: string): string {
+  return `${message} ${SHARE_PRIVACY_WARNING}`;
+}
 
 const MAX_NODE_ID_CHARS = 64;
 const MAX_EDGE_ID_CHARS = 96;
@@ -287,13 +301,16 @@ export function decodeAndSanitizeScene(
     const trimmed = serialized.trim();
     if (trimmed.length === 0) return undefined;
 
-    let json: string | null = null;
+    let json: string | undefined;
     if (trimmed.startsWith("{")) {
       json = trimmed;
     } else {
-      json = decompressFromEncodedURIComponent(trimmed);
+      // Bound output while decoding, not after a full expansion (zip bomb).
+      const decoded = boundedDecompressFromEncodedURIComponent(trimmed, MAX_SCENE_DECODED_CHARS);
+      if (!decoded.ok) return undefined;
+      json = decoded.text;
     }
-    if (!json || json.length > MAX_SCENE_DECODED_CHARS) return undefined;
+    if (!json || json.length === 0 || json.length > MAX_SCENE_DECODED_CHARS) return undefined;
 
     const parsed: unknown = JSON.parse(json);
     if (!isRecord(parsed)) return undefined;
@@ -365,6 +382,13 @@ export interface SceneShareEnvelope {
   customResourceIds: string[];
   /** Custom physics are authored locally; only their ids travel in a link. */
   customResourcePolicy: typeof SHARE_CUSTOM_RESOURCE_POLICY;
+  /**
+   * View settings were previously dropped on import (hardcoded smoothstep/2).
+   * Both fields are optional so version-1 links stay readable; when present
+   * they are validated and applied through the canvas store setters.
+   */
+  edgeStyle?: CanvasEdgeRouting;
+  semanticZoomLevel?: 1 | 2 | 3;
 }
 
 export interface EncodedSceneShare {
@@ -383,6 +407,8 @@ export interface DecodedSceneShare {
   name?: string;
   warnings: string[];
   customResourceIds: string[];
+  edgeStyle?: CanvasEdgeRouting;
+  semanticZoomLevel?: 1 | 2 | 3;
 }
 
 export interface SceneFileImport {
@@ -392,6 +418,8 @@ export interface SceneFileImport {
   name?: string;
   warnings: string[];
   customResourceIds: string[];
+  edgeStyle?: CanvasEdgeRouting;
+  semanticZoomLevel?: 1 | 2 | 3;
 }
 
 export function sceneEnvelopeFromState(state: PersistedCanvasState): SceneShareEnvelope {
@@ -434,7 +462,27 @@ export function sceneEnvelopeFromState(state: PersistedCanvasState): SceneShareE
     edges,
     customResourceIds,
     customResourcePolicy: SHARE_CUSTOM_RESOURCE_POLICY,
+    // Emit only non-default values: default scenes keep their old payload size
+    // and v1 links remain byte-compatible, while explicit choices round-trip.
+    ...(state.edgeStyle !== "smoothstep" ? { edgeStyle: state.edgeStyle } : {}),
+    ...(state.semanticZoomLevel !== 2 ? { semanticZoomLevel: state.semanticZoomLevel } : {}),
   };
+}
+
+/**
+ * The payload's `customResourceIds` claim is untrusted and deliberately
+ * ignored. Only sanitized nodes can reference a primitive, so the warning set
+ * is derived exclusively from them — an empty/incomplete claim can never
+ * suppress the "definitions not included" notice.
+ */
+function customResourceIdsFromScene(scene: PersistedCanvasState): string[] {
+  return [...new Set(
+    scene.nodes
+      .map((node) => String(node.data.resourceId ?? ""))
+      .filter((id) => id.length > 0 && id.length <= 128 && !SEED_RESOURCE_IDS.has(id)),
+  )]
+    .sort((a, b) => a.localeCompare(b))
+    .slice(0, MAX_SHARE_CUSTOM_IDS);
 }
 
 function shareWarnings(ids: readonly string[]): string[] {
@@ -468,17 +516,20 @@ function envelopeFromUnknown(parsed: unknown, expectedVersion: number): { envelo
   if (candidate.edges.length > MAX_SHARE_EDGES) {
     return { reason: `This scene has ${candidate.edges.length} edges; the share limit is ${MAX_SHARE_EDGES}. Export a JSON file instead.` };
   }
-  const rawIds = Array.isArray(candidate.customResourceIds) ? candidate.customResourceIds : [];
-  if (rawIds.length > MAX_SHARE_CUSTOM_IDS) {
-    return { reason: "Too many custom-resource references in this scene." };
-  }
-  const customResourceIds = rawIds
-    .filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 128)
-    .slice(0, MAX_SHARE_CUSTOM_IDS);
+  // `customResourceIds` is advisory metadata on export only. On import it is
+  // ignored completely: warnings are derived from the sanitized node set.
   const nameSource = parsed.name ?? candidate.name;
   const name = typeof nameSource === "string" && nameSource.trim().length > 0
     ? boundedString(nameSource, 80, "Shared design")
     : "Shared design";
+  // Optional view settings: validate before they reach the store. Legacy v1
+  // links omit both fields and deliberately keep smoothstep / level 2.
+  const edgeStyle = typeof candidate.edgeStyle === "string" && EDGE_ROUTINGS.has(candidate.edgeStyle as CanvasEdgeRouting)
+    ? (candidate.edgeStyle as CanvasEdgeRouting)
+    : undefined;
+  const semanticZoomLevel = candidate.semanticZoomLevel === 1 || candidate.semanticZoomLevel === 3
+    ? candidate.semanticZoomLevel
+    : undefined;
   return {
     name,
     envelope: {
@@ -486,8 +537,10 @@ function envelopeFromUnknown(parsed: unknown, expectedVersion: number): { envelo
       name,
       nodes: candidate.nodes as ShareSceneNode[],
       edges: candidate.edges as ShareSceneEdge[],
-      customResourceIds,
+      customResourceIds: [],
       customResourcePolicy: SHARE_CUSTOM_RESOURCE_POLICY,
+      ...(edgeStyle ? { edgeStyle } : {}),
+      ...(semanticZoomLevel ? { semanticZoomLevel } : {}),
     },
   };
 }
@@ -497,8 +550,8 @@ function sceneFromEnvelope(envelope: SceneShareEnvelope, name: string): Persiste
     nodes: envelope.nodes,
     edges: envelope.edges,
     sceneName: name,
-    edgeStyle: "smoothstep",
-    semanticZoomLevel: 2,
+    edgeStyle: envelope.edgeStyle ?? "smoothstep",
+    semanticZoomLevel: envelope.semanticZoomLevel ?? 2,
   });
   // An empty scene has nothing to preview or import; fail with a clear reason
   // instead of silently replacing the viewer's canvas with a blank grid.
@@ -534,13 +587,22 @@ export function decodeSceneShare(raw: unknown, expectedVersion = SCENE_CODEC_VER
   if (trimmed.length > MAX_SHARE_ENCODED_CHARS) {
     return { ...empty, reason: "This payload is larger than a share link should be. Use a scene JSON file instead." };
   }
-  let json: string | null = null;
-  try {
-    json = trimmed.startsWith("{") ? trimmed : decompressFromEncodedURIComponent(trimmed);
-  } catch {
-    return { ...empty, reason: "Could not decompress this link — it may be truncated." };
+  let json: string | undefined;
+  if (trimmed.startsWith("{")) {
+    json = trimmed;
+  } else {
+    // Bounded LZW decode: expansion stops at the cap instead of allocating the
+    // whole bomb first. Encoded length alone cannot bound the decoded size.
+    const decoded = boundedDecompressFromEncodedURIComponent(trimmed, MAX_SHARE_DECODED_CHARS);
+    if (decoded.reason === "too-large") {
+      return { ...empty, reason: "The decoded scene is too large to preview safely. Use a scene JSON file instead." };
+    }
+    if (!decoded.ok) {
+      return { ...empty, reason: "Could not decompress this link — re-copy the full URL, including everything after #." };
+    }
+    json = decoded.text;
   }
-  if (!json) {
+  if (!json || json.length === 0) {
     return { ...empty, reason: "Could not decompress this link — re-copy the full URL, including everything after #." };
   }
   if (json.length > MAX_SHARE_DECODED_CHARS) {
@@ -555,12 +617,15 @@ export function decodeSceneShare(raw: unknown, expectedVersion = SCENE_CODEC_VER
     if ("reason" in candidate) return { ...empty, reason: candidate.reason };
     const scene = sceneFromEnvelope(candidate.envelope, candidate.name);
     if (!scene) return { ...empty, reason: "The scene decoded, but no valid nodes remained." };
+    const customResourceIds = customResourceIdsFromScene(scene);
     return {
       ok: true,
       scene,
       name: candidate.name,
-      warnings: shareWarnings(candidate.envelope.customResourceIds),
-      customResourceIds: candidate.envelope.customResourceIds,
+      warnings: shareWarnings(customResourceIds),
+      customResourceIds,
+      edgeStyle: scene.edgeStyle,
+      semanticZoomLevel: scene.semanticZoomLevel,
     };
   } catch {
     return { ...empty, reason: "The payload decoded but is not valid JSON — the link is likely corrupted." };
@@ -590,12 +655,15 @@ export function parseSceneFileJson(text: unknown, expectedVersion = SCENE_CODEC_
     if ("reason" in candidate) return { ...empty, reason: candidate.reason };
     const scene = sceneFromEnvelope(candidate.envelope, candidate.name);
     if (!scene) return { ...empty, reason: "No valid nodes survived validation — nothing was changed." };
+    const customResourceIds = customResourceIdsFromScene(scene);
     return {
       ok: true,
       scene,
       name: candidate.name,
-      warnings: shareWarnings(candidate.envelope.customResourceIds),
-      customResourceIds: candidate.envelope.customResourceIds,
+      warnings: shareWarnings(customResourceIds),
+      customResourceIds,
+      edgeStyle: scene.edgeStyle,
+      semanticZoomLevel: scene.semanticZoomLevel,
     };
   } catch {
     return { ...empty, reason: "That file is not valid SysCraft scene JSON — nothing was changed." };

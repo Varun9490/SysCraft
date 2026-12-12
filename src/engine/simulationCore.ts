@@ -1,5 +1,9 @@
 import { SEED_RESOURCES } from "@/data/seedResources";
 import { getOneWayLatencyMs } from "@/data/regionLatency";
+import {
+  resolveResourceHourlyCostUsd,
+  UNKNOWN_RESOURCE_COST_PER_HOUR_USD,
+} from "@/engine/resourceDefaults";
 import { getCustomResource } from "@/store/customResourceRegistry";
 import type { ResourceCategory, StorageEngine } from "@/types/resource";
 import {
@@ -26,7 +30,6 @@ import {
   cappedMultiply,
   cpuPercent,
   effectiveCapacity,
-  errorRate,
   llmPhysics,
   MAX_SIM_VALUE,
   nodeLatency,
@@ -92,6 +95,13 @@ export interface StepResult {
   nextState: SimulationEngineState;
 }
 
+interface NodeFlow {
+  acceptedRps: number;
+  successfulRps: number;
+  cacheHitRps: number;
+  forwardedRps: number;
+}
+
 type ResourceMeta = Pick<ResolvedResourceMeta, "category" | "storageEngine" | "costPerHourUsd">;
 
 const META_CACHE = new Map<string, ResourceMeta>();
@@ -111,7 +121,7 @@ function fromEnvelope(
   return {
     category: found.category,
     storageEngine: found.storageEngine,
-    costPerHourUsd: sanitizeNonNegative(found.costPerHourUsd),
+    costPerHourUsd: resolveResourceHourlyCostUsd({ custom: found.costPerHourUsd }),
   };
 }
 
@@ -133,7 +143,7 @@ export function resolveResourceMeta(
     const meta: ResourceMeta = {
       category: custom.category,
       storageEngine: custom.storageEngine,
-      costPerHourUsd: sanitizeNonNegative(custom.costPerHourUsd),
+      costPerHourUsd: resolveResourceHourlyCostUsd({ custom: custom.costPerHourUsd }),
     };
     META_CACHE.set(resourceId, meta);
     return meta;
@@ -141,14 +151,14 @@ export function resolveResourceMeta(
   const fallback: ResourceMeta = {
     category: "compute",
     storageEngine: "none",
-    costPerHourUsd: 0.1,
+    costPerHourUsd: UNKNOWN_RESOURCE_COST_PER_HOUR_USD,
   };
   const def = SEED_RESOURCES.find((r) => r.id === resourceId);
   const meta: ResourceMeta = def
     ? {
         category: def.category,
         storageEngine: def.defaults.storageEngine,
-        costPerHourUsd: sanitizeNonNegative(def.defaults.costPerHourUsd),
+        costPerHourUsd: resolveResourceHourlyCostUsd({ seed: def.defaults.costPerHourUsd }),
       }
     : fallback;
   META_CACHE.set(resourceId, meta);
@@ -433,7 +443,7 @@ export function stepSimulationTick(
   const resolveMeta = (resourceId: string): ResourceMeta => resolveResourceMeta(resourceId, envelope);
   const scaleFactor = sanitizePositive(options.scaleFactor ?? topology.scaleFactor ?? 1, 1);
   const nodeIndex = buildNodeIndex(topology);
-  const { outgoing, indegree } = buildAdjacency(topology);
+  const { outgoing } = buildAdjacency(topology);
   const backEdges = computeBackEdges(topology);
 
   const penalties = new Map<string, NodeChaosPenalty>();
@@ -448,6 +458,7 @@ export function stepSimulationTick(
   }
 
   const baseInjection = new Map<string, number>();
+  const entryNodeIds = new Set<string>();
   let entryDemandRps = 0;
   for (const node of topology.nodes) {
     const penalty = penalties.get(node.id) ?? NO_PENALTY;
@@ -455,7 +466,10 @@ export function stepSimulationTick(
     let injected = raw > 0 ? cappedMultiply(raw, penalty.arrivalMultiplier) : 0;
     if (scaleFactor !== 1) injected = cappedMultiply(injected, scaleFactor);
     baseInjection.set(node.id, injected);
-    if ((indegree.get(node.id) ?? 0) === 0) entryDemandRps = cappedAdd(entryDemandRps, injected);
+    if (injected > 0) {
+      entryNodeIds.add(node.id);
+      entryDemandRps = cappedAdd(entryDemandRps, injected);
+    }
   }
 
   const circuits = new Map<string, EngineEdgeCircuit>();
@@ -496,19 +510,23 @@ export function stepSimulationTick(
     effectiveHit.set(node.id, seeded);
   }
 
-  const computeOutput = (node: GraphNode, arrivalRps: number): number => {
+  const computeNodeFlow = (node: GraphNode, arrivalRps: number): NodeFlow => {
     const meta = resolveMeta(node.resourceId);
+    const lambda = sanitizeNonNegative(arrivalRps);
     const capacity = capacities.get(node.id) ?? 1;
-    const served = Math.min(sanitizeNonNegative(arrivalRps), capacity);
-    if (isCacheLike(node.resourceId, meta.category)) {
-      const hit = effectiveHit.get(node.id) ?? clamp01(node.cacheHitRate);
-      return served * (1 - hit);
-    }
+    const acceptedRps = Math.min(lambda, capacity);
+    const penalty = penalties.get(node.id) ?? NO_PENALTY;
+    let successfulRps = cappedMultiply(acceptedRps, 1 - clamp01(penalty.extraError));
     if (isThrottleLike(node.resourceId, meta.category)) {
-      const limit = sanitizePositive(node.rateLimitRps, capacity);
-      return Math.min(served, limit);
+      successfulRps = Math.min(successfulRps, sanitizePositive(node.rateLimitRps, capacity));
     }
-    return served;
+    const cacheHitRps = isCacheLike(node.resourceId, meta.category)
+      ? cappedMultiply(successfulRps, effectiveHit.get(node.id) ?? clamp01(node.cacheHitRate))
+      : 0;
+    const forwardedRps = isCacheLike(node.resourceId, meta.category)
+      ? Math.max(0, successfulRps - cacheHitRps)
+      : successfulRps;
+    return { acceptedRps, successfulRps, cacheHitRps, forwardedRps };
   };
 
   for (let pass = 0; pass < GAUSS_SEIDEL_PASSES; pass += 1) {
@@ -517,7 +535,7 @@ export function stepSimulationTick(
     for (const edge of topology.edges) passEdgeRps.set(edge.id, 0);
 
     for (const node of topology.nodes) {
-      const out = computeOutput(node, passArrival.get(node.id) ?? 0);
+      const out = computeNodeFlow(node, passArrival.get(node.id) ?? 0).forwardedRps;
       const downstream = (outgoing.get(node.id) ?? []).filter(
         (edge) => (circuits.get(edge.id)?.state ?? "closed") !== "open" && nodeIndex.has(edge.target),
       );
@@ -566,8 +584,7 @@ export function stepSimulationTick(
   let totalArrival = 0;
   let totalDropped = 0;
   let globalP99 = 0;
-  let entryRps = 0;
-  let terminalServedRps = 0;
+  let entryAcceptedRps = 0;
   let totalCost = 0;
 
   // One batched call replaces the per-node JS math object churn. The WASM
@@ -613,7 +630,6 @@ export function stepSimulationTick(
     const prevDepth = prevTick.queueDepths[node.id] ?? 0;
     const jsQueue = wasmOutput ? null : updateQueue(prevDepth, lambda, capacity, node.maxConcurrency, node.replicationFactor);
     const queueDepth = sanitizeNonNegative(wasmOutput ? wasmOutput[nodeSlot] : jsQueue!.queueDepth);
-    const queueDropped = wasmOutput ? wasmOutput[nodeSlot + 1] >= 0.5 : jsQueue!.dropped;
     nextQueueDepths[node.id] = queueDepth;
 
     if (isCacheLike(node.resourceId, meta.category)) {
@@ -626,23 +642,12 @@ export function stepSimulationTick(
         const rhoGuess = utilization(lambda, capacity);
         const overloadDecay = Math.min(0.6, Math.max(0, rhoGuess - 0.8) * 0.8);
         const target = (effectiveHit.get(node.id) ?? base) * (1 - overloadDecay);
-        const smoothed = clamp01(0.85 * (effectiveHit.get(node.id) ?? base) + 0.15 * target);
-        nextCacheHit[node.id] = smoothed;
-        effectiveHit.set(node.id, smoothed);
+        nextCacheHit[node.id] = clamp01(0.85 * (effectiveHit.get(node.id) ?? base) + 0.15 * target);
       }
     }
 
-    const served = Math.min(lambda, capacity);
-    const forwarded = computeOutput(node, lambda);
+    const nodeFlow = computeNodeFlow(node, lambda);
     const rho = sanitizeNonNegative(wasmOutput ? wasmOutput[nodeSlot + 6] : utilization(lambda, capacity));
-    const overloadError = clamp01(wasmOutput ? wasmOutput[nodeSlot + 8] : errorRate(lambda, capacity));
-    const combinedError = clamp01(cappedAdd(overloadError, penalty.extraError));
-    const overloadDrops = cappedMultiply(
-      Math.max(0, lambda - served),
-      queueDropped ? 1 : 0.25,
-    );
-    const accountedDrops = Math.max(cappedMultiply(combinedError, lambda), overloadDrops);
-    const outputRps = sanitizeNonNegative(forwarded);
     const jsLatency = wasmOutput
       ? null
       : nodeLatency({
@@ -656,6 +661,7 @@ export function stepSimulationTick(
           elapsedSeconds,
           queueDepth,
         });
+    const queueMs = sanitizeNonNegative(wasmOutput ? wasmOutput[nodeSlot + 5] : jsLatency!.queueWaitMs);
     const baseP50 = sanitizeNonNegative(wasmOutput ? wasmOutput[nodeSlot + 2] : jsLatency!.p50Ms);
     const baseP95 = sanitizeNonNegative(wasmOutput ? wasmOutput[nodeSlot + 3] : jsLatency!.p95Ms);
     const baseP99 = sanitizeNonNegative(wasmOutput ? wasmOutput[nodeSlot + 4] : jsLatency!.p99Ms);
@@ -696,6 +702,19 @@ export function stepSimulationTick(
       }
     }
 
+    const nodeOutgoing = outgoing.get(node.id) ?? [];
+    const terminal = nodeOutgoing.length === 0;
+    const outputRps = terminal
+      ? 0
+      : nodeOutgoing.reduce(
+          (sum, edge) => cappedAdd(sum, edgeRps.get(edge.id) ?? 0),
+          0,
+        );
+    const servedRps = terminal ? nodeFlow.successfulRps : nodeFlow.cacheHitRps;
+    const droppedRps = Math.max(0, lambda - servedRps - outputRps);
+    const combinedError = lambda > 0 ? clamp01(cappedDivide(droppedRps, lambda)) : 0;
+    const serviceMs = Math.max(0, p50 - queueMs);
+
     // Little's-Law in-service estimate: RPS currently occupying service slots,
     // bounded by the tier's total concurrency (max in flight x replicas).
     const concurrentInFlight =
@@ -717,11 +736,16 @@ export function stepSimulationTick(
       nodeId: node.id,
       arrivalRps: lambda,
       outputRps,
+      acceptedRps: nodeFlow.acceptedRps,
+      servedRps,
+      cacheHitRps: nodeFlow.cacheHitRps,
       capacityRps: capacity,
       utilization: rho,
       p50Ms: p50,
       p95Ms: p95,
       p99Ms: p99,
+      serviceMs,
+      queueMs,
       queueDepth,
       concurrentInFlight,
       errorRate: combinedError,
@@ -732,20 +756,15 @@ export function stepSimulationTick(
       cacheHitPct,
       ttftMs,
       kvCachePct,
-      droppedRps: sanitizeNonNegative(accountedDrops),
+      droppedRps: sanitizeNonNegative(droppedRps),
     };
 
     totalArrival = cappedAdd(totalArrival, lambda);
-    totalDropped = cappedAdd(totalDropped, Math.min(lambda, accountedDrops));
+    totalDropped = cappedAdd(totalDropped, droppedRps);
     if (p99 > globalP99) globalP99 = p99;
-    if ((indegree.get(node.id) ?? 0) === 0) entryRps = cappedAdd(entryRps, outputRps);
-    if ((outgoing.get(node.id) ?? []).length === 0) {
-      // A terminal tier "serves" both forwarded requests and cache hits that
-      // are satisfied in place; both are successful user-visible responses.
-      const cacheHitsServed = resolveMeta(node.resourceId).category === "cache"
-        ? cappedMultiply(lambda, (effectiveHit.get(node.id) ?? clamp01(node.cacheHitRate)))
-        : 0;
-      terminalServedRps = cappedAdd(terminalServedRps, cappedAdd(outputRps, cacheHitsServed));
+    if (entryNodeIds.has(node.id)) {
+      const externalFlow = computeNodeFlow(node, baseInjection.get(node.id) ?? 0);
+      entryAcceptedRps = cappedAdd(entryAcceptedRps, externalFlow.acceptedRps);
     }
     totalCost = cappedAdd(
       totalCost,
@@ -777,17 +796,53 @@ export function stepSimulationTick(
     nextCircuits[edge.id] = nextCircuit(prev, targetTele?.errorRate ?? 0);
   }
 
-  // Honest aggregate semantics. Legacy fields keep their historical meaning:
-  // globalErrorRate is the arrival-weighted node error ratio, globalP99Ms is
-  // the worst node p99. The explicitly named fields below are path-aware.
+  // Solve the probability that one externally injected request eventually
+  // completes at any terminal or cache-hit tier. This counts branch outcomes
+  // once and treats cycle damping/open circuits as loss instead of multiplying
+  // node-drop counters across tiers.
+  const servedProbability = new Map<string, number>();
+  for (const node of topology.nodes) servedProbability.set(node.id, 0);
+  for (let pass = 0; pass < GAUSS_SEIDEL_PASSES * 4; pass += 1) {
+    const nextProbability = new Map<string, number>();
+    for (const node of topology.nodes) {
+      const lambda = nodeTelemetry[node.id]?.arrivalRps ?? 0;
+      if (lambda <= 0) {
+        nextProbability.set(node.id, 0);
+        continue;
+      }
+      const nodeOutgoing = outgoing.get(node.id) ?? [];
+      const completed = nodeTelemetry[node.id]?.servedRps ?? 0;
+      let downstream = 0;
+      for (const edge of nodeOutgoing) {
+        downstream = cappedAdd(
+          downstream,
+          cappedMultiply(edgeRps.get(edge.id) ?? 0, servedProbability.get(edge.target) ?? 0),
+        );
+      }
+      nextProbability.set(node.id, clamp01(cappedAdd(completed, downstream) / lambda));
+    }
+    for (const [nodeId, probability] of nextProbability) servedProbability.set(nodeId, probability);
+  }
+
+  let rawEntryServedRps = 0;
+  for (const nodeId of entryNodeIds) {
+    rawEntryServedRps = cappedAdd(
+      rawEntryServedRps,
+      cappedMultiply(baseInjection.get(nodeId) ?? 0, servedProbability.get(nodeId) ?? 0),
+    );
+  }
+  const entryServedRps = Math.min(entryDemandRps, rawEntryServedRps);
+  const entryFailedRps = Math.max(0, entryDemandRps - entryServedRps);
+
+  // Legacy fields keep their historical node-aggregate meaning. New UI uses
+  // the explicit entry demand/accepted/served/failed SLIs below.
   const nodeErrorRatio = totalArrival > 0
     ? Math.min(1, cappedDivide(totalDropped, totalArrival))
     : 0;
-  const requestRps = entryRps > 0 ? entryRps : totalArrival;
-  const hasTerminal = topology.nodes.some((n) => (outgoing.get(n.id) ?? []).length === 0);
-  const requestErrorRate = hasTerminal && entryDemandRps > 0
-    ? clamp01(1 - cappedDivide(terminalServedRps, entryDemandRps))
-    : nodeErrorRatio;
+  const requestRps = entryAcceptedRps;
+  const requestErrorRate = entryDemandRps > 0
+    ? clamp01(cappedDivide(entryFailedRps, entryDemandRps))
+    : 0;
   const tick = Math.floor(cappedAdd(prevTick.tick, 1));
   const snapshot: SimTickSnapshot = {
     tick,
@@ -802,6 +857,10 @@ export function stepSimulationTick(
     nodeErrorRatio,
     requestRps,
     requestErrorRate,
+    entryDemandRps,
+    entryAcceptedRps,
+    entryServedRps,
+    entryFailedRps,
     scaleFactor,
     resourceMetaVersion: envelope?.version ?? RESOURCE_META_SCHEMA_VERSION,
   };

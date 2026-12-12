@@ -115,16 +115,37 @@ const DOCKER_RULES: Rule[] = [
   {
     id: "CKV_DOCKER_2",
     severity: "warning",
-    title: "Container running as root",
-    detail: "Add a USER directive in the Dockerfile.",
-    test: (t) => !/USER\s+\w/.test(t) && /FROM\s/.test(t),
+    title: "Service runs as root",
+    detail: "Add a non-root user: directive to every Compose service.",
+    test: (t) => /^services:\s*$/m.test(t) && !/^\s{4}user:\s*\S+/m.test(t),
+  },
+  {
+    id: "CKV_DOCKER_3",
+    severity: "error",
+    title: "Privileged container",
+    detail: "Remove privileged: true from Compose services.",
+    test: (t) => /privileged:\s*true/.test(t),
+  },
+  {
+    id: "CKV_DOCKER_4",
+    severity: "error",
+    title: "Docker socket mounted",
+    detail: "Never mount /var/run/docker.sock into a service.",
+    test: (t) => /\/var\/run\/docker\.sock/.test(t),
   },
   {
     id: "CKV_DOCKER_7",
     severity: "info",
-    title: "Using latest base image",
-    detail: "Pin the base image tag.",
-    test: (t) => /FROM\s+\S+:latest/.test(t),
+    title: "Using latest image tag",
+    detail: "Pin image tags to a version or digest.",
+    test: (t) => /image:\s*\S+:latest/.test(t),
+  },
+  {
+    id: "CKV_DOCKER_8",
+    severity: "warning",
+    title: "Host network mode",
+    detail: "Avoid network_mode: host; publish explicit ports instead.",
+    test: (t) => /network_mode:\s*host/.test(t),
   },
 ];
 

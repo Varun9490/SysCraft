@@ -184,7 +184,7 @@ describe("state-retaining pause, resume, step and speed", () => {
     expect(simSnapshotRef.current?.tick).toBe(1);
 
     useSimStore.getState().stepSimulation();
-    expect(worker.postMessage).toHaveBeenCalledWith({ type: "step" });
+    expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "step" }));
     useSimStore.getState().setSpeed(2);
     expect(worker.postMessage).toHaveBeenCalledWith({ type: "speed", speed: 2 });
     useSimStore.getState().resumeSimulation();
@@ -280,6 +280,7 @@ describe("typed 300-tick DVR ring", () => {
         snapshot: { ...snap, tick },
         sessionId: "session-test",
         topologyRevision: "topo-test",
+        topology: SIMPLE,
         chaos: IDLE_CHAOS,
       }));
     }

@@ -1,9 +1,11 @@
 /**
  * STRIDE threat-model engine for SysCraft canvases.
  *
- * Operates on the structural topology (nodes + edges) and produces a
- * list of findings with severity, category, and remediation. Runs
- * entirely client-side so it works in the static export.
+ * Operates on the structural topology (nodes + edges) and produces a list of
+ * findings with severity, category, and remediation. Runs entirely client-side
+ * so it works in the static export. Resource ids are normalized to canonical
+ * seed-resource primitive ids; the legacy canvas ids ("waf", "database", …)
+ * remain accepted so older saved scenes keep producing the same findings.
  */
 
 export type StrideCategory =
@@ -33,6 +35,24 @@ export interface ThreatModelReport {
   generatedAt: string;
 }
 
+/**
+ * Typed security metadata carried by a React Flow edge. The first four fields
+ * are the historical canvas contract; the rest are optional so older scenes
+ * remain valid. `toThreatTopology` only emits fields that were supplied.
+ */
+export interface EdgeSecurityMetadata {
+  protocol?: string;
+  auth?: "none" | "mtls" | "jwt" | "oauth" | "api-key" | (string & {});
+  pii?: boolean;
+  async?: boolean;
+  /** Explicit transport/data-at-rest classification for the hop. */
+  encryption?: "tls" | "mtls" | "at-rest" | "none" | (string & {});
+  /** Whether the edge is signed / integrity-protected end to end. */
+  signed?: boolean;
+  /** False marks a hop that crosses a trust boundary without a checked gate. */
+  trustedBoundary?: boolean;
+}
+
 interface NodeLike {
   id: string;
   resourceId: string;
@@ -43,7 +63,7 @@ interface EdgeLike {
   id: string;
   source: string;
   target: string;
-  data?: { protocol?: string; auth?: string; pii?: boolean; async?: boolean };
+  data?: EdgeSecurityMetadata;
 }
 
 interface TopologyLike {
@@ -51,30 +71,89 @@ interface TopologyLike {
   edges: EdgeLike[];
 }
 
-const RESOURCE_LABELS: Record<string, string> = {
-  "api-gateway": "API Gateway",
-  "load-balancer": "Load Balancer",
-  "cdn": "CDN",
-  "waf": "WAF",
-  "auth-service": "Auth Service",
-  "database": "Database",
-  "cache": "Cache",
-  "queue": "Message Queue",
-  "storage": "Object Storage",
-  "search": "Search Engine",
-  "compute": "Compute",
-  "lambda": "Serverless Function",
-  "kubernetes": "Kubernetes Cluster",
-  "firewall": "Firewall",
-  "vpn": "VPN Gateway",
+/** Deprecated primitive ids mapped onto canonical SEED_RESOURCES ids. */
+const RESOURCE_ALIASES: Readonly<Record<string, string>> = {
+  cdn: "cdn_edge",
+  "load-balancer": "dns_load_balancer",
+  "api-gateway": "api_gateway",
+  "auth-service": "identity_provider",
+  waf: "web_application_firewall",
+  firewall: "web_application_firewall",
+  "vpn-gateway": "service_mesh",
+  compute: "rest_service",
+  lambda: "serverless_function",
+  kubernetes: "k8s_cluster",
+  cache: "redis_cache",
+  queue: "message_queue",
+  storage: "blob_storage",
+  search: "search_cluster",
+  database: "postgres_db",
 };
 
+/** Canonical labels for the primitives the STRIDE rules reason about. */
+const CANONICAL_LABELS: Readonly<Record<string, string>> = {
+  api_gateway: "API Gateway",
+  dns_load_balancer: "Load Balancer",
+  cdn_edge: "CDN",
+  web_application_firewall: "WAF",
+  identity_provider: "Auth Service",
+  postgres_db: "Database",
+  cockroach_db: "Database",
+  cassandra_store: "Database",
+  document_store: "Database",
+  redis_cache: "Cache",
+  memcached_cluster: "Cache",
+  message_queue: "Message Queue",
+  event_bus: "Message Queue",
+  kafka_stream: "Message Queue",
+  blob_storage: "Object Storage",
+  file_storage: "Object Storage",
+  rest_service: "Compute",
+  serverless_function: "Serverless Function",
+  k8s_cluster: "Kubernetes Cluster",
+  service_mesh: "Service Mesh",
+};
+
+const WAF_PRIMITIVES = new Set(["web_application_firewall", "cloudflare_waf"]);
+const ENTRY_PRIMITIVES = new Set([
+  "api_gateway",
+  "dns_load_balancer",
+  "ingress_controller",
+  "kube_ingress_gateway",
+]);
+const DATABASE_PRIMITIVES = new Set([
+  "postgres_db",
+  "cockroach_db",
+  "cassandra_store",
+  "document_store",
+  "search_cluster",
+  "vector_database",
+]);
+const AUTH_PRIMITIVES = new Set([
+  "identity_provider",
+  "service_mesh",
+  "envoy_mesh",
+  "cert_manager",
+]);
+const QUEUE_PRIMITIVES = new Set(["message_queue", "event_bus", "kafka_stream"]);
+const STORAGE_PRIMITIVES = new Set(["blob_storage", "file_storage", "secrets_manager"]);
+
+/** Public bridge for callers that need canonical ids from legacy scenes. */
+export function canonicalThreatResourceId(resourceId: string): string {
+  return RESOURCE_ALIASES[resourceId] ?? resourceId;
+}
+
 function label(id: string): string {
-  return RESOURCE_LABELS[id] ?? id;
+  const canonical = canonicalThreatResourceId(id);
+  return CANONICAL_LABELS[canonical] ?? canonical ?? id;
 }
 
 function resourceIdOf(nodes: NodeLike[], id: string): string {
-  return nodes.find((n) => n.id === id)?.resourceId ?? "";
+  return canonicalThreatResourceId(nodes.find((n) => n.id === id)?.resourceId ?? "");
+}
+
+function hasPrimitive(nodes: NodeLike[], candidates: ReadonlySet<string>): boolean {
+  return nodes.some((node) => candidates.has(canonicalThreatResourceId(node.resourceId)));
 }
 
 export function toThreatTopology(nodesInput: unknown, edgesInput: unknown): TopologyLike {
@@ -82,7 +161,12 @@ export function toThreatTopology(nodesInput: unknown, edgesInput: unknown): Topo
   const edges = Array.isArray(edgesInput) ? edgesInput : [];
   return {
     nodes: nodes.map((raw) => {
-      const n = (raw ?? {}) as { id?: unknown; position?: { x?: unknown; y?: unknown }; resourceId?: unknown; data?: { resourceId?: unknown } };
+      const n = (raw ?? {}) as {
+        id?: unknown;
+        position?: { x?: unknown; y?: unknown };
+        resourceId?: unknown;
+        data?: { resourceId?: unknown };
+      };
       return {
         id: String(n.id ?? ""),
         resourceId: String(n.resourceId ?? n.data?.resourceId ?? ""),
@@ -90,18 +174,29 @@ export function toThreatTopology(nodesInput: unknown, edgesInput: unknown): Topo
       };
     }),
     edges: edges.map((raw) => {
-      const e = (raw ?? {}) as { id?: unknown; source?: unknown; target?: unknown; data?: { protocol?: unknown; auth?: unknown; pii?: unknown; async?: unknown } };
+      const e = (raw ?? {}) as {
+        id?: unknown;
+        source?: unknown;
+        target?: unknown;
+        data?: Partial<EdgeSecurityMetadata> & { resourceId?: unknown };
+      };
       const d = e.data ?? {};
+      const data: EdgeSecurityMetadata = {
+        protocol: d.protocol as string | undefined,
+        auth: d.auth as EdgeSecurityMetadata["auth"],
+        pii: d.pii as boolean | undefined,
+        async: d.async as boolean | undefined,
+      };
+      // Preserve typed security metadata only when the canvas actually set it,
+      // keeping the historical four-key shape untouched for older scenes.
+      if (d.encryption !== undefined) data.encryption = d.encryption;
+      if (d.signed !== undefined) data.signed = Boolean(d.signed);
+      if (d.trustedBoundary !== undefined) data.trustedBoundary = Boolean(d.trustedBoundary);
       return {
         id: String(e.id ?? ""),
         source: String(e.source ?? ""),
         target: String(e.target ?? ""),
-        data: {
-          protocol: d.protocol as string | undefined,
-          auth: d.auth as string | undefined,
-          pii: d.pii as boolean | undefined,
-          async: d.async as boolean | undefined,
-        },
+        data,
       };
     }),
   };
@@ -118,9 +213,9 @@ export function analyzeThreats(topology: TopologyLike): ThreatModelReport {
   const edges = topology.edges;
 
   // 1. Internet-facing entry without WAF
-  const hasWaf = nodes.some((n) => n.resourceId === "waf");
-  const entryNodes = nodes.filter(
-    (n) => n.resourceId === "api-gateway" || n.resourceId === "load-balancer",
+  const hasWaf = hasPrimitive(nodes, WAF_PRIMITIVES);
+  const entryNodes = nodes.filter((n) =>
+    ENTRY_PRIMITIVES.has(canonicalThreatResourceId(n.resourceId)),
   );
   if (entryNodes.length > 0 && !hasWaf) {
     for (const n of entryNodes) {
@@ -136,7 +231,9 @@ export function analyzeThreats(topology: TopologyLike): ThreatModelReport {
   }
 
   // 2. Database without auth on inbound edge
-  const dbNodes = nodes.filter((n) => n.resourceId === "database");
+  const dbNodes = nodes.filter((n) =>
+    DATABASE_PRIMITIVES.has(canonicalThreatResourceId(n.resourceId)),
+  );
   for (const db of dbNodes) {
     const inbound = edges.filter((e) => e.target === db.id);
     for (const e of inbound) {
@@ -155,22 +252,48 @@ export function analyzeThreats(topology: TopologyLike): ThreatModelReport {
     }
   }
 
-  // 3. PII crossing a region without encryption flag
+  // 3. PII crossing a hop without transport or at-rest encryption
   for (const e of edges) {
-    if (e.data?.pii && e.data?.protocol && !e.data.protocol.includes("tls") && !e.data.protocol.includes("https")) {
+    const protocol = e.data?.protocol ?? "";
+    const encryption = e.data?.encryption;
+    const unencryptedProtocol = Boolean(protocol) && !protocol.includes("tls") && !protocol.includes("https");
+    const explicitlyUnencrypted = encryption === "none";
+    if (e.data?.pii && (unencryptedProtocol || explicitlyUnencrypted)) {
       push({
         category: "InformationDisclosure",
         severity: "high",
         title: `PII on unencrypted edge ${e.source} → ${e.target}`,
-        detail: "Edge is marked as carrying PII but the protocol is not TLS/HTTPS.",
+        detail: "Edge is marked as carrying PII but the protocol or encryption metadata is not TLS/HTTPS.",
         remediation: "Switch the edge protocol to HTTPS or mTLS and enable field-level encryption.",
+        edgeId: e.id,
+      });
+    }
+    if (e.data?.pii && e.data?.signed === false) {
+      push({
+        category: "Tampering",
+        severity: "medium",
+        title: `PII on unsigned edge ${e.source} → ${e.target}`,
+        detail: "Edge carries PII but is explicitly marked as lacking an integrity signature.",
+        remediation: "Sign the payload or enable mTLS so a downstream consumer can verify the sender.",
+        edgeId: e.id,
+      });
+    }
+    if (e.data?.trustedBoundary === false) {
+      push({
+        category: "Spoofing",
+        severity: "medium",
+        title: `Unchecked trust boundary ${e.source} → ${e.target}`,
+        detail: "Edge metadata marks this hop as crossing a trust boundary without a checked gate.",
+        remediation: "Route through identity_provider and enforce mTLS before trusting the caller.",
         edgeId: e.id,
       });
     }
   }
 
   // 4. Storage without encryption at rest flag (heuristic: storage node present)
-  const storageNodes = nodes.filter((n) => n.resourceId === "storage");
+  const storageNodes = nodes.filter((n) =>
+    STORAGE_PRIMITIVES.has(canonicalThreatResourceId(n.resourceId)),
+  );
   for (const s of storageNodes) {
     push({
       category: "InformationDisclosure",
@@ -185,7 +308,8 @@ export function analyzeThreats(topology: TopologyLike): ThreatModelReport {
   // 5. Single point of failure: a node with no replica and high in-degree
   for (const n of nodes) {
     const inDeg = edges.filter((e) => e.target === n.id).length;
-    if (inDeg >= 3 && n.resourceId !== "load-balancer" && n.resourceId !== "api-gateway") {
+    const canonical = canonicalThreatResourceId(n.resourceId);
+    if (inDeg >= 3 && canonical !== "dns_load_balancer" && canonical !== "api_gateway") {
       push({
         category: "DenialOfService",
         severity: "medium",
@@ -198,9 +322,13 @@ export function analyzeThreats(topology: TopologyLike): ThreatModelReport {
   }
 
   // 6. Async edges without DLQ (queue targets)
-  const queueNodes = nodes.filter((n) => n.resourceId === "queue");
+  const queueNodes = nodes.filter((n) =>
+    QUEUE_PRIMITIVES.has(canonicalThreatResourceId(n.resourceId)),
+  );
   for (const q of queueNodes) {
-    const hasDlq = nodes.some((n) => n.resourceId === "queue" && n.id !== q.id && n.id.toLowerCase().includes("dlq"));
+    const hasDlq = queueNodes.some(
+      (n) => n.id !== q.id && n.id.toLowerCase().includes("dlq"),
+    );
     if (!hasDlq) {
       push({
         category: "Repudiation",
@@ -214,8 +342,8 @@ export function analyzeThreats(topology: TopologyLike): ThreatModelReport {
   }
 
   // 7. Missing auth service when API gateway present
-  const hasApiGw = nodes.some((n) => n.resourceId === "api-gateway");
-  const hasAuth = nodes.some((n) => n.resourceId === "auth-service");
+  const hasApiGw = hasPrimitive(nodes, ENTRY_PRIMITIVES);
+  const hasAuth = hasPrimitive(nodes, AUTH_PRIMITIVES);
   if (hasApiGw && !hasAuth) {
     push({
       category: "Spoofing",
@@ -226,11 +354,11 @@ export function analyzeThreats(topology: TopologyLike): ThreatModelReport {
     });
   }
 
-  // 8. Sync chatty edges between services (latency risk)
+  // 8. Sync chatty edges between databases (latency / coupling risk)
   for (const e of edges) {
     const src = resourceIdOf(nodes, e.source);
     const tgt = resourceIdOf(nodes, e.target);
-    if (src === "database" && tgt === "database") {
+    if (DATABASE_PRIMITIVES.has(src) && DATABASE_PRIMITIVES.has(tgt)) {
       push({
         category: "Tampering",
         severity: "low",

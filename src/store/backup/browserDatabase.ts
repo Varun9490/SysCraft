@@ -1,5 +1,11 @@
 import Dexie, { type Table } from "dexie";
-import { LEGACY_DATABASE_NAMES, OWNED_DATABASE_NAMES } from "./registry";
+import {
+  isDatabaseTombstoned,
+  LEGACY_DATABASE_NAMES,
+  OWNED_DATABASE_NAMES,
+  readMigrationTombstones,
+  type MigrationTombstones,
+} from "./registry";
 import {
   SYSCRAFT_DB_NAME,
   type BlueprintRecord,
@@ -102,11 +108,16 @@ export function isLegacyRowNewer(table: SysCraftTableName, candidate: unknown, c
   return candidateTime !== Number.NEGATIVE_INFINITY && candidateTime > currentTime;
 }
 
-/** Rows that may safely be bulkPut into the current database. */
+/**
+ * Rows that may safely be bulkPut into the current database. Keys in
+ * `tombstonedKeys` were deliberately deleted and are never recovered, even
+ * when the current copy is missing.
+ */
 export function rowsToCopy(
   table: SysCraftTableName,
   currentRows: readonly unknown[],
   legacyRows: readonly unknown[],
+  tombstonedKeys: ReadonlySet<string> = new Set(),
 ): unknown[] {
   const current = new Map<string, unknown>();
   for (const row of currentRows) {
@@ -117,7 +128,7 @@ export function rowsToCopy(
   const candidates = new Map<string, unknown>();
   for (const row of legacyRows) {
     const key = legacyRowKey(table, row);
-    if (key === null) continue;
+    if (key === null || tombstonedKeys.has(key)) continue;
     const previous = candidates.get(key);
     if (previous === undefined || recency(table, row) >= recency(table, previous)) {
       candidates.set(key, row);
@@ -170,19 +181,43 @@ export async function withStorageRetry<T>(operation: () => Promise<T>, attempts 
 /* Legacy migration                                                           */
 /* -------------------------------------------------------------------------- */
 
-export interface LegacyMigrationReport {
-  copied: number;
-  failedDatabases: string[];
+export interface MigrationFailure {
+  database: string;
+  table?: string;
+  error: string;
 }
 
-async function copyLegacyDatabase(name: string): Promise<number> {
+export interface LegacyMigrationReport {
+  copied: number;
+  failedDatabases: MigrationFailure[];
+  failedTables: MigrationFailure[];
+}
+
+function emptyMigrationReport(): LegacyMigrationReport {
+  return { copied: 0, failedDatabases: [], failedTables: [] };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
+
+interface CopyResult {
+  copied: number;
+  failures: MigrationFailure[];
+}
+
+async function copyLegacyDatabase(
+  name: string,
+  tombstones: MigrationTombstones,
+): Promise<CopyResult> {
+  const result: CopyResult = { copied: 0, failures: [] };
+  if (isDatabaseTombstoned(name)) return result;
   const exists = await withStorageRetry(() => Dexie.exists(name));
-  if (!exists) return 0;
+  if (!exists) return result;
 
   const legacy = new Dexie(name);
   legacy.version(1).stores(TABLE_STORES);
 
-  let copied = 0;
   try {
     const database = getSysCraftDatabase();
     for (const table of LEGACY_TABLES) {
@@ -193,16 +228,18 @@ async function copyLegacyDatabase(name: string): Promise<number> {
             database.table(table.name).toArray(),
           ]),
         );
-        const incoming = rowsToCopy(table.name, currentRows, legacyRows);
+        const blocked = new Set(tombstones.databaseKeys[table.name] ?? []);
+        const incoming = rowsToCopy(table.name, currentRows, legacyRows, blocked);
         if (incoming.length === 0) continue;
         await withStorageRetry(() => database.table(table.name).bulkPut(incoming as never[]));
-        copied += incoming.length;
-      } catch {
-        /* A table absent from an older beta schema or blocked by a concurrent
-         * transaction is safe to skip; other tables still migrate. */
+        result.copied += incoming.length;
+      } catch (error) {
+        // Preserve the failure instead of silently skipping the table; a later
+        // boot can retry it because the one-shot report is not marked settled.
+        result.failures.push({ database: name, table: table.name, error: errorMessage(error) });
       }
     }
-    return copied;
+    return result;
   } finally {
     legacy.close();
   }
@@ -211,26 +248,48 @@ async function copyLegacyDatabase(name: string): Promise<number> {
 let migrationPromise: Promise<LegacyMigrationReport> | null = null;
 
 async function runLegacyMigration(): Promise<LegacyMigrationReport> {
-  const report: LegacyMigrationReport = { copied: 0, failedDatabases: [] };
+  const report = emptyMigrationReport();
+  const tombstones = readMigrationTombstones();
   for (const name of LEGACY_DATABASE_NAMES) {
     try {
-      report.copied += await copyLegacyDatabase(name);
-    } catch {
-      report.failedDatabases.push(name);
+      const result = await copyLegacyDatabase(name, tombstones);
+      report.copied += result.copied;
+      report.failedTables.push(...result.failures);
+    } catch (error) {
+      report.failedDatabases.push({ database: name, error: errorMessage(error) });
     }
   }
   return report;
 }
 
-/** Detailed one-shot best-effort migration result for honest reporting. */
+/**
+ * Detailed migration result. A fully successful run is memoised; a run with
+ * any failed table/database clears the memo so the next boot retries it.
+ */
 export function migrateLegacyDatabasesDetailed(): Promise<LegacyMigrationReport> {
-  if (typeof indexedDB === "undefined") return Promise.resolve({ copied: 0, failedDatabases: [] });
-  migrationPromise ??= runLegacyMigration().catch(() => {
-    // Clear the memo so a later boot can retry after a transient failure.
-    migrationPromise = null;
-    return { copied: 0, failedDatabases: [...LEGACY_DATABASE_NAMES] };
-  });
+  if (typeof indexedDB === "undefined") return Promise.resolve(emptyMigrationReport());
+  if (!migrationPromise) {
+    migrationPromise = runLegacyMigration()
+      .then((report) => {
+        if (report.failedDatabases.length > 0 || report.failedTables.length > 0) {
+          // Leave one-shot state unset so a later boot can retry boundedly.
+          migrationPromise = null;
+        }
+        return report;
+      })
+      .catch((error: unknown) => {
+        const report = emptyMigrationReport();
+        report.failedDatabases.push({ database: "*", error: errorMessage(error) });
+        migrationPromise = null;
+        return report;
+      });
+  }
   return migrationPromise;
+}
+
+/** Force a retry on the next migration call (used after a failed boot). */
+export function resetLegacyMigrationState(): void {
+  migrationPromise = null;
 }
 
 /** One-shot, best-effort migration from pre-rebrand databases. */
@@ -244,14 +303,18 @@ export interface DatabaseDeletionReport {
   skipped: string[];
 }
 
-/** Delete every legacy database so wiped progress cannot reappear on reload. */
-export async function deleteLegacyDatabases(): Promise<DatabaseDeletionReport> {
+/**
+ * Delete every owned database — current `syscraft_db_v1` and all legacy
+ * generations — in one explicit plan, so wiped data cannot be recreated.
+ */
+export async function deleteOwnedDatabases(): Promise<DatabaseDeletionReport> {
   const report: DatabaseDeletionReport = { deleted: [], failed: [], skipped: [] };
   if (typeof indexedDB === "undefined") {
-    report.skipped.push(...LEGACY_DATABASE_NAMES);
+    report.skipped.push(...OWNED_DATABASE_NAMES);
     return report;
   }
-  for (const name of LEGACY_DATABASE_NAMES) {
+  resetLegacyMigrationState();
+  for (const name of OWNED_DATABASE_NAMES) {
     try {
       if (!(await withStorageRetry(() => Dexie.exists(name)))) {
         report.skipped.push(name);
@@ -260,10 +323,15 @@ export async function deleteLegacyDatabases(): Promise<DatabaseDeletionReport> {
       await withStorageRetry(() => Dexie.delete(name));
       report.deleted.push(name);
     } catch (error) {
-      report.failed.push({ name, error: error instanceof Error ? error.message : String(error) });
+      report.failed.push({ name, error: errorMessage(error) });
     }
   }
   return report;
+}
+
+/** Backward-compatible alias for callers that only expected legacy databases. */
+export function deleteLegacyDatabases(): Promise<DatabaseDeletionReport> {
+  return deleteOwnedDatabases();
 }
 
 /** Owned database names, exported so deletion UI and tests share one list. */

@@ -52,4 +52,21 @@
 - Reduced motion disables DVR/particle-heavy animation while preserving manual controls.
 - Keyboard access for dial, scrubber, timeline, X-Ray, HUD, sharing, and restore controls.
 
+## Review-blocker regressions
+
+- Scale stages retire superseded components and report the active bottleneck correctly.
+- Destructive stop clears all telemetry/DVR/packet/trace state and is visually distinct from pause.
+- Replay owns snapshot/ref/store/engine state; in-flight snapshots cannot overwrite selected frames.
+- Worker/fallback/live/replay packet and trace IDs/statuses match.
+- Paused/replay particles remain visible and static; global cap holds at 400 edges.
+- Space pauses/resumes without destroying state.
+- Custom-resource registry mutations invalidate metadata and resynchronize the worker.
+- DVR topology revision includes all physics/config/edge identity changes.
+- FinOps token/KV math is per-node, HUD signatures include all overrides, unknown fallback cost matches simulation.
+- Markdown titles/authors are escaped; every share entry uses the bounded codec; custom warnings derive from sanitized nodes.
+- Deletion tombstones prevent legacy resurrection for localStorage and Dexie.
+- Compressed canvas payloads and unknown keys are semantically validated.
+- Migration retries and wipe database accounting are truthful.
+- QA waits for hydration and proves kill-specific telemetry deltas.
+
 Write `docs/overhaul/qa/phase-2-qa.md` with exact commands, counts, viewport/performance results, and final PASS/FAIL.

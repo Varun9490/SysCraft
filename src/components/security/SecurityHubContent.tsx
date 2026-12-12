@@ -29,7 +29,9 @@ import {
 } from '@/data/cveIntelligence';
 import { SEED_RESOURCE_MAP } from '@/data/seedResources';
 import { SecurityPractices } from '@/components/security/SecurityPractices';
+import { DefenseDepthVisualizer } from '@/components/security/DefenseDepthVisualizer';
 import { auditCanvasSecurityArchitecture, scrapeLiveCveFeed } from '@/engine/cveScanner';
+import { SHIELD_OPTIONS } from '@/engine/securitySimulation';
 import { flushPendingCanvasWrite } from '@/store/canvasPersistence';
 import { useCanvasStore } from '@/store/useCanvasStore';
 
@@ -174,6 +176,21 @@ export function SecurityHubContent() {
     [nodes, edges, feed],
   );
 
+  const attackTopology = useMemo(
+    () => ({
+      nodes: nodes.map((node) => ({
+        id: node.id,
+        resourceId: String(node.data.resourceId),
+      })),
+      edges: edges.map((edge) => ({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+      })),
+    }),
+    [nodes, edges],
+  );
+
   const visibleFeed = useMemo(() => {
     return feed.filter((item) => {
       if (ecosystemFilter !== "all" && item.ecosystem !== ecosystemFilter) return false;
@@ -287,6 +304,24 @@ export function SecurityHubContent() {
     navigateToCanvas(router);
   };
 
+  /** Prevention toggle: install the control on the canvas ahead of the entry hop. */
+  const handleInstallShield = (shieldId: string) => {
+    let state = useCanvasStore.getState();
+    if (state.nodes.length === 0) {
+      state.loadStarterTemplate();
+      state = useCanvasStore.getState();
+    }
+    const shieldNodeId = ensurePrimitive(shieldId);
+    const entry =
+      state.nodes.find((node) => ENTRY_RESOURCE_IDS.has(String(node.data.resourceId))) ??
+      state.nodes[0];
+    if (entry) useCanvasStore.getState().addEdge(shieldNodeId, entry.id);
+    const label = SHIELD_OPTIONS.find((option) => option.id === shieldId)?.label ?? shieldId;
+    setActionNote(
+      `${label} installed on the canvas ahead of ${entry ? String(entry.data.label) : "the entry point"}. The breach playback was re-simulated against the new topology.`,
+    );
+  };
+
   const score = audit.securityPostureScore;
   const radius = 42;
   const circumference = 2 * Math.PI * radius;
@@ -357,6 +392,12 @@ export function SecurityHubContent() {
           </div>
         </div>
       </div>
+
+      <DefenseDepthVisualizer
+        className="mt-10"
+        topology={attackTopology}
+        onInstallShield={handleInstallShield}
+      />
 
       <SecurityPractices />
 
@@ -559,7 +600,7 @@ export function SecurityHubContent() {
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brass">Zero-trust alignment</p>
               <p className="mt-1 text-[12.5px] text-content-secondary">
-                Six architectural checks against the canvas currently in your store.
+                Six checks validated on directed paths against your stored canvas — a control on a side branch does not pass.
               </p>
             </div>
             <span className="rounded-full border border-line bg-ink/40 px-2.5 py-1 text-[10.5px] uppercase tracking-[0.12em] text-content-tertiary">

@@ -195,7 +195,15 @@ body {
   }
 
   .eyebrow {
-    @apply inline-flex items-center gap-2 rounded-full border border-zinc-700/70 bg-zinc-900/60 px-3.5 py-1 text-[11px] font-medium uppercase tracking-[0.2em] text-zinc-300;
+    @apply inline-flex items-center gap-2 font-mono text-[10px] font-medium uppercase tracking-[0.22em] text-brass;
+  }
+
+  .eyebrow::before {
+    content: "";
+    width: 1.5rem;
+    height: 1px;
+    background: currentColor;
+    opacity: 0.7;
   }
 
   .reading-column {
@@ -700,7 +708,7 @@ aside .overflow-y-auto::-webkit-scrollbar-track {
 }
 
 .inline-code {
-  border-radius: 0.375rem;
+  border-radius: 0.1875rem;
   border: 1px solid rgb(63 63 70 / 0.55);
   background-color: rgb(9 9 11);
   padding: 0.05rem 0.35rem;
@@ -711,7 +719,7 @@ aside .overflow-y-auto::-webkit-scrollbar-track {
 
 .md-code {
   overflow-x: auto;
-  border-radius: 0.75rem;
+  border-radius: 0.375rem;
   border: 1px solid rgb(39 39 42 / 0.9);
   background-color: rgb(9 9 11);
   padding: 0.8rem 0.95rem;
@@ -956,7 +964,7 @@ html.cursor-custom * {
 
 .platform-card {
   border: 1px solid rgb(var(--line));
-  border-radius: 1rem;
+  border-radius: 0.5rem;
   background-color: rgb(var(--surface-raised));
 }
 
@@ -989,4 +997,191 @@ html.cursor-custom * {
 [cmdk-item][data-selected='true'] {
   background-color: rgb(var(--surface-overlay));
   color: rgb(var(--accent));
+}
+
+/* ==========================================================================
+   Editorial layer
+   The interface is a field notebook: Fraunces for display voice, Outfit for
+   the working interface, Plex Mono for index numerals and data. Headings are
+   set once here so every route inherits the same typographic hand.
+   ========================================================================== */
+
+@layer base {
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display), ui-serif, Georgia, Cambria, serif;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+  }
+
+  h1 {
+    letter-spacing: -0.024em;
+  }
+
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  /* A faint ambient wash keeps the warm canvas from reading as flat black. */
+  body {
+    background-image:
+      radial-gradient(1100px 520px at 16% -8%, rgb(var(--accent) / 0.05), transparent 62%),
+      radial-gradient(900px 480px at 92% 2%, rgb(var(--shield) / 0.035), transparent 58%);
+  }
+
+  /* Film grain over the whole product. Pointer-transparent, motion-free. */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    pointer-events: none;
+    opacity: 0.035;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+}
+
+@layer utilities {
+  /* Numbered section label, the editorial replacement for pill eyebrows. */
+  .kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: rgb(var(--accent));
+  }
+
+  .kicker::before {
+    content: "";
+    width: 1.5rem;
+    height: 1px;
+    background: currentColor;
+    opacity: 0.7;
+  }
+
+  .kicker-plain {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 10px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: rgb(var(--content-tertiary));
+  }
+
+  .index {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-variant-numeric: tabular-nums lining-nums;
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: rgb(var(--content-tertiary));
+  }
+
+  .rule {
+    height: 1px;
+    background: rgb(var(--line) / 0.9);
+  }
+
+  .rule-fade {
+    height: 1px;
+    background: linear-gradient(90deg, rgb(var(--line)), transparent);
+  }
+
+  /* Registration-marked plate: a surface that knows it is printed. */
+  .plate {
+    position: relative;
+    border: 1px solid rgb(var(--line) / 0.8);
+    background: rgb(var(--surface) / 0.35);
+  }
+
+  .plate::before,
+  .plate::after {
+    content: "";
+    position: absolute;
+    width: 7px;
+    height: 7px;
+    border-color: rgb(var(--accent) / 0.55);
+    border-style: solid;
+    pointer-events: none;
+  }
+
+  .plate::before {
+    top: -1px;
+    left: -1px;
+    border-width: 1px 0 0 1px;
+  }
+
+  .plate::after {
+    right: -1px;
+    bottom: -1px;
+    border-width: 0 1px 1px 0;
+  }
+
+  /* Dotted leader that stretches between a label and its value. */
+  .leader-fill {
+    flex: 1 1 auto;
+    min-width: 1rem;
+    border-bottom: 1px dotted rgb(var(--line-strong) / 0.65);
+    transform: translateY(-0.28em);
+  }
+
+  .link-ink {
+    background-image: linear-gradient(currentColor, currentColor);
+    background-repeat: no-repeat;
+    background-position: 0 100%;
+    background-size: 0% 1px;
+    transition: background-size 0.35s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s ease;
+  }
+
+  .link-ink:hover,
+  .link-ink:focus-visible {
+    background-size: 100% 1px;
+  }
+
+  /* Outlined numerals for background indices; never carries meaning alone. */
+  .ghost-num {
+    font-family: var(--font-display), ui-serif, Georgia, serif;
+    font-variant-numeric: lining-nums;
+    font-weight: 400;
+    color: transparent;
+    -webkit-text-stroke: 1px rgb(var(--line-strong) / 0.5);
+  }
+
+  /* Firefox has no text-stroke: keep the numeral visible as a tint instead. */
+  @supports not (-webkit-text-stroke: 1px red) {
+    .ghost-num {
+      color: rgb(var(--line) / 0.7);
+    }
+  }
+
+  /* The hero figure carries the full interactive loop. On short laptop
+     viewports it scales down (layout-aware, hit targets included) so the whole
+     break → inspect → fix → stabilize loop stays above the fold. */
+  @media (min-width: 1024px) and (max-height: 960px) {
+    .hero-figure {
+      zoom: 0.9;
+    }
+  }
+
+  @media (min-width: 1024px) and (max-height: 820px) {
+    .hero-figure {
+      zoom: 0.77;
+    }
+  }
+
+  .prose-drop > p:first-of-type::first-letter {
+    float: left;
+    padding: 0.04em 0.12em 0 0;
+    font-family: var(--font-display), ui-serif, Georgia, serif;
+    font-size: 3.1em;
+    line-height: 0.82;
+    color: rgb(var(--accent));
+  }
 }

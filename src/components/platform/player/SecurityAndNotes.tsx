@@ -6,6 +6,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Check, CheckCircle2, PenSquare, Shield, ShieldCheck } from "@/components/ui/icons";
 import { EASE } from "@/components/ui/motion";
 import { TopicVisual } from "@/components/platform/visuals/registry";
+import { SecurityLayerStrip } from "@/components/security/DefenseDepthVisualizer";
 import { useLearnerPlatformStore } from "@/store/useLearnerPlatformStore";
 import type { SecurityPractice } from "@/learning/platform/types";
 
@@ -68,6 +69,10 @@ export function SecurityAndNotes({
             {shieldOn ? <ShieldCheck size={16} /> : <Shield size={16} />}
             {shieldOn ? "Shield on" : "Show the shield"}
           </button>
+        </div>
+
+        <div className="mt-6" aria-label="Seven defensive boundaries">
+          <SecurityLayerStrip shieldOn={shieldOn} activeIndex={shieldOn ? 6 : 3} />
         </div>
 
         <div className="mt-6 grid gap-4 sm:grid-cols-2">

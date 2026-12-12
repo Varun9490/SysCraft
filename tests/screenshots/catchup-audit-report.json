@@ -1,0 +1,986 @@
+{
+  "generatedAt": "2026-11-29T06:00:51.310Z",
+  "baseUrl": "http://127.0.0.1:3210",
+  "counts": {
+    "firstLoadShell": {
+      "launcher": 0,
+      "triage": 0,
+      "shellText": 0,
+      "navHits": [
+        {
+          "label": "Catch Up",
+          "hit": true
+        },
+        {
+          "label": "Library",
+          "hit": true
+        },
+        {
+          "label": "Quiz",
+          "hit": true
+        },
+        {
+          "label": "Settings",
+          "hit": true
+        }
+      ]
+    },
+    "mobileEdges": 8,
+    "mobilePaths": 8,
+    "mobileNonEmptyPaths": 8,
+    "mobileHandles": 14,
+    "flowBefore": 1,
+    "flowAfter": 1,
+    "progressBefore": {
+      "remaining": 12,
+      "total": 12,
+      "text": "12 of 12 left to catch up"
+    },
+    "progressAfterSwipe": {
+      "remaining": 11,
+      "total": 12,
+      "text": "11 of 12 left to catch up"
+    },
+    "progressAfterUndo": {
+      "remaining": 12,
+      "total": 12,
+      "text": "12 of 12 left to catch up"
+    },
+    "swipeDeepDiveReopened": false,
+    "swipeUndoClickability": "clickable",
+    "touchSwipeDeepDiveReopened": false,
+    "touchProgressBefore": 12,
+    "tabSwitchState": {
+      "h": "Settings",
+      "children": [
+        {
+          "text": "SettingsLocal-first — credentials a",
+          "opacity": "1"
+        }
+      ]
+    },
+    "desktopEdges": 8,
+    "desktopNonEmptyPaths": 8
+  },
+  "results": [
+    {
+      "name": "1. Mobile /catchup.html loads and captures all console output",
+      "status": "PASS",
+      "detail": "console messages (0): none; pageerrors=0"
+    },
+    {
+      "name": "12. Platform shell absent on /catchup first load (dock + triage, nav unobstructed)",
+      "status": "PASS",
+      "detail": "launcher=0, triage=0, \"Find your way in\"=0; all 4 nav tabs hit-testable"
+    },
+    {
+      "name": "11a. Visual scan — mobile feed",
+      "status": "PASS",
+      "detail": "doc=390x844, outside=6, clipped=7"
+    },
+    {
+      "name": "2. Deep dive renders >= 5 edges with non-empty paths (mobile)",
+      "status": "PASS",
+      "detail": "edges=8, paths=8, nonEmptyPaths=8, handles=14"
+    },
+    {
+      "name": "3. Node tap opens sheet with Scaling limit; close works",
+      "status": "PASS",
+      "detail": "sheet opened for \"CLIENT ~2.4M req/s peak Viewer Device\" and closed"
+    },
+    {
+      "name": "4. Play walkthrough changes step text and adds cu-edge-flow",
+      "status": "PASS",
+      "detail": "\"Step 1/4 | Viewer hits the local tierThe devi\" -> \"Step 2/4 | Viewer hits the local tierThe devi\"; cu-edge-flow nodes 1 -> 1"
+    },
+    {
+      "name": "5. Full-screen expand covers viewport; Escape closes",
+      "status": "PASS",
+      "detail": "expanded 390x844 at (0,0), Escape restored"
+    },
+    {
+      "name": "6. Real drag swipe right decreases progress, Undo restores",
+      "status": "PASS",
+      "detail": "12 -> 11 via 190px mouse drag (\"Undo learned\") -> 12 after forced Undo; deep-dive-reopened=false; undo=clickable"
+    },
+    {
+      "name": "6b. Real touch swipe (CDP) does not re-open deep dive",
+      "status": "PASS",
+      "detail": "touch swipe 190px: 12 -> 11, undoVisible=true"
+    },
+    {
+      "name": "11b. Visual scan — mobile deep dive / feed after swipe",
+      "status": "PASS",
+      "detail": "outside=12, clipped=9"
+    },
+    {
+      "name": "7a. Quiz empty state + disabled button with no learned cards",
+      "status": "PASS",
+      "detail": "empty-state hint visible; Start a revision round disabled"
+    },
+    {
+      "name": "7b. Mark a card learned, start quiz, answer, confidence, Next",
+      "status": "PASS",
+      "detail": "\"NOT QUITE\" feedback after answering \"A regional network blip causes 900 edge \", confidence=solid, clicked \"Next question\""
+    },
+    {
+      "name": "8. Library search filters and group-by toggles",
+      "status": "PASS",
+      "detail": "rows 1 -> 0 -> 1; group-by domain -> source"
+    },
+    {
+      "name": "9x. Tab switch after quiz + Library interaction is not stuck",
+      "status": "PASS",
+      "detail": "Settings mounted (Settings)"
+    },
+    {
+      "name": "11c. Visual scan — mobile library",
+      "status": "PASS",
+      "detail": "library outside=12, clipped=2"
+    },
+    {
+      "name": "9a. Settings theme toggle changes data-theme (dark -> light -> dark)",
+      "status": "PASS",
+      "detail": "dark -> light -> dark"
+    },
+    {
+      "name": "9b. Settings feed toggle, custom feed add, AI provider switch",
+      "status": "PASS",
+      "detail": "feed \"Daily Catch Up reminder\" false -> true -> false; custom feed added; Cloudflare -> Gemini fields verified"
+    },
+    {
+      "name": "11f. Visual scan — mobile settings",
+      "status": "PASS",
+      "detail": "settings outside=12, clipped=2, lowContrast=0"
+    },
+    {
+      "name": "2b/11d. Desktop deep dive edges + visual scan",
+      "status": "PASS",
+      "detail": "edges=8, nonEmptyPaths=8, outside=12, clipped=7"
+    },
+    {
+      "name": "1b/11e. Desktop console + page errors and final warning check",
+      "status": "PASS",
+      "detail": "0 pageerrors, 0 console errors, 0 warnings, 0 total console messages"
+    }
+  ],
+  "console": [],
+  "pageErrors": [],
+  "visual": [
+    {
+      "label": "mobile-feed",
+      "report": {
+        "viewport": {
+          "vw": 390,
+          "vh": 844
+        },
+        "documentScroll": {
+          "w": 390,
+          "h": 844
+        },
+        "root": {
+          "box": {
+            "x": 0,
+            "y": 0,
+            "w": 390,
+            "h": 844
+          },
+          "scrollW": 388,
+          "clientW": 388
+        },
+        "counts": {
+          "visibleElements": 209,
+          "buttons": 14
+        },
+        "outside": [
+          {
+            "el": "button.shrink-0.rounded-full.border \"Streaming\"",
+            "box": {
+              "x": 363,
+              "y": 91,
+              "w": 102,
+              "h": 36
+            }
+          },
+          {
+            "el": "button.shrink-0.rounded-full.border \"Rate Limits\"",
+            "box": {
+              "x": 471,
+              "y": 91,
+              "w": 107,
+              "h": 36
+            }
+          },
+          {
+            "el": "button.shrink-0.rounded-full.border \"Storage\"",
+            "box": {
+              "x": 584,
+              "y": 91,
+              "w": 84,
+              "h": 36
+            }
+          },
+          {
+            "el": "button.shrink-0.rounded-full.border \"Observability\"",
+            "box": {
+              "x": 674,
+              "y": 91,
+              "w": 124,
+              "h": 36
+            }
+          },
+          {
+            "el": "button.shrink-0.rounded-full.border \"Edge\"",
+            "box": {
+              "x": 804,
+              "y": 91,
+              "w": 62,
+              "h": 36
+            }
+          },
+          {
+            "el": "button.shrink-0.rounded-full.border \"Replication\"",
+            "box": {
+              "x": 872,
+              "y": 91,
+              "w": 107,
+              "h": 36
+            }
+          }
+        ],
+        "clipped": [
+          {
+            "el": "a.sr-only.focus:not-sr-only.focus:fixed \"Skip to main content\"",
+            "scrollWidth": 144,
+            "clientWidth": 1
+          },
+          {
+            "el": "article.absolute.inset-x-0.top-0 \"NNetflix Technology Blog·Jul 18, 2023CachingScaling Netflix's Edge Cac\"",
+            "scrollWidth": 358,
+            "clientWidth": 354
+          },
+          {
+            "el": "span.sr-only \"Tiered Edge Cache, Single-Flight Request Coalescing, Consistent Hashin\"",
+            "scrollWidth": 664,
+            "clientWidth": 1
+          },
+          {
+            "el": "article.absolute.inset-x-0.top-0 \"UUber Engineering·Oct 11, 2022ShardingSharding Uber's Geospatial Index\"",
+            "scrollWidth": 358,
+            "clientWidth": 354
+          },
+          {
+            "el": "span.sr-only \"H3 Hex-Grid Spatial Sharding, Adaptive Sub-sharding of Hot Cells, Dual\"",
+            "scrollWidth": 685,
+            "clientWidth": 1
+          },
+          {
+            "el": "article.absolute.inset-x-0.top-0 \"TThe Cloudflare Blog·Mar 28, 2023ConsensusStrongly Coordinated State w\"",
+            "scrollWidth": 358,
+            "clientWidth": 354
+          },
+          {
+            "el": "span.sr-only \"Single-Threaded Durable Actor, WebSocket Hibernation, Input-Gating Lea\"",
+            "scrollWidth": 858,
+            "clientWidth": 1
+          }
+        ],
+        "lowContrast": [],
+        "invisibleButtons": [],
+        "brokenIcons": []
+      }
+    },
+    {
+      "label": "mobile-feed-after-swipe",
+      "report": {
+        "viewport": {
+          "vw": 390,
+          "vh": 844
+        },
+        "documentScroll": {
+          "w": 390,
+          "h": 844
+        },
+        "root": {
+          "box": {
+            "x": 0,
+            "y": 0,
+            "w": 390,
+            "h": 844
+          },
+          "scrollW": 1039,
+          "clientW": 388
+        },
+        "counts": {
+          "visibleElements": 273,
+          "buttons": 15
+        },
+        "outside": [
+          {
+            "el": "button.shrink-0.rounded-full.border \"Streaming\"",
+            "box": {
+              "x": 363,
+              "y": 91,
+              "w": 102,
+              "h": 36
+            }
+          },
+          {
+            "el": "button.shrink-0.rounded-full.border \"Rate Limits\"",
+            "box": {
+              "x": 471,
+              "y": 91,
+              "w": 107,
+              "h": 36
+            }
+          },
+          {
+            "el": "button.shrink-0.rounded-full.border \"Storage\"",
+            "box": {
+              "x": 584,
+              "y": 91,
+              "w": 84,
+              "h": 36
+            }
+          },
+          {
+            "el": "button.shrink-0.rounded-full.border \"Observability\"",
+            "box": {
+              "x": 674,
+              "y": 91,
+              "w": 124,
+              "h": 36
+            }
+          },
+          {
+            "el": "button.shrink-0.rounded-full.border \"Edge\"",
+            "box": {
+              "x": 804,
+              "y": 91,
+              "w": 62,
+              "h": 36
+            }
+          },
+          {
+            "el": "button.shrink-0.rounded-full.border \"Replication\"",
+            "box": {
+              "x": 872,
+              "y": 91,
+              "w": 107,
+              "h": 36
+            }
+          },
+          {
+            "el": "div.pointer-events-none.absolute.inset-0",
+            "box": {
+              "x": 591,
+              "y": 131,
+              "w": 448,
+              "h": 612
+            }
+          },
+          {
+            "el": "div.pointer-events-none.absolute.-inset-1",
+            "box": {
+              "x": 586,
+              "y": 126,
+              "w": 457,
+              "h": 621
+            }
+          },
+          {
+            "el": "div.relative.z-20.flex \"NNetflix Technology Blog·Jul 18, 2023\"",
+            "box": {
+              "x": 724,
+              "y": 154,
+              "w": 293,
+              "h": 88
+            }
+          },
+          {
+            "el": "div.flex.min-w-0.items-center \"NNetflix Technology Blog·Jul 18, 2023\"",
+            "box": {
+              "x": 724,
+              "y": 154,
+              "w": 206,
+              "h": 68
+            }
+          },
+          {
+            "el": "span.flex.h-6.w-6 \"N\"",
+            "box": {
+              "x": 724,
+              "y": 154,
+              "w": 27,
+              "h": 27
+            }
+          },
+          {
+            "el": "span.truncate.text-[11px].font-medium \"Netflix Technology Blog\"",
+            "box": {
+              "x": 754,
+              "y": 164,
+              "w": 108,
+              "h": 39
+            }
+          }
+        ],
+        "clipped": [
+          {
+            "el": "a.sr-only.focus:not-sr-only.focus:fixed \"Skip to main content\"",
+            "scrollWidth": 144,
+            "clientWidth": 1
+          },
+          {
+            "el": "div.catchup-root.relative.mx-auto \"Catch Upsystem design, retained 111 of 12 left to catch up8%AllCaching\"",
+            "scrollWidth": 1039,
+            "clientWidth": 388
+          },
+          {
+            "el": "span.sr-only \"Tiered Edge Cache, Single-Flight Request Coalescing, Consistent Hashin\"",
+            "scrollWidth": 664,
+            "clientWidth": 1
+          },
+          {
+            "el": "article.absolute.inset-x-0.top-0 \"UUber Engineering·Oct 11, 2022ShardingSharding Uber's Geospatial Index\"",
+            "scrollWidth": 358,
+            "clientWidth": 354
+          },
+          {
+            "el": "span.sr-only \"H3 Hex-Grid Spatial Sharding, Adaptive Sub-sharding of Hot Cells, Dual\"",
+            "scrollWidth": 685,
+            "clientWidth": 1
+          },
+          {
+            "el": "article.absolute.inset-x-0.top-0 \"TThe Cloudflare Blog·Mar 28, 2023ConsensusStrongly Coordinated State w\"",
+            "scrollWidth": 358,
+            "clientWidth": 354
+          },
+          {
+            "el": "span.sr-only \"Single-Threaded Durable Actor, WebSocket Hibernation, Input-Gating Lea\"",
+            "scrollWidth": 858,
+            "clientWidth": 1
+          },
+          {
+            "el": "article.absolute.inset-x-0.top-0 \"DDiscord Engineering·May 19, 2022StorageScaling Discord's Read States \"",
+            "scrollWidth": 358,
+            "clientWidth": 354
+          },
+          {
+            "el": "span.sr-only \"Per-User Per-Channel Read Cursor, Durable Write Coalescing, Lazy Read \"",
+            "scrollWidth": 818,
+            "clientWidth": 1
+          }
+        ],
+        "lowContrast": [],
+        "invisibleButtons": [],
+        "brokenIcons": []
+      }
+    },
+    {
+      "label": "mobile-library",
+      "report": {
+        "viewport": {
+          "vw": 390,
+          "vh": 844
+        },
+        "documentScroll": {
+          "w": 390,
+          "h": 844
+        },
+        "root": {
+          "box": {
+            "x": 0,
+            "y": 0,
+            "w": 390,
+            "h": 844
+          },
+          "scrollW": 388,
+          "clientW": 388
+        },
+        "counts": {
+          "visibleElements": 240,
+          "buttons": 27
+        },
+        "outside": [
+          {
+            "el": "section.mt-6 \"AI engineGeminiYour Google API keyCloudflareWorkers AI NeuronsGoogle A\"",
+            "box": {
+              "x": 17,
+              "y": 325,
+              "w": 356,
+              "h": 771
+            }
+          },
+          {
+            "el": "div.mt-3.rounded-2xl.border \"Test the pipelinePaste any article title and a short summary. Runs all\"",
+            "box": {
+              "x": 17,
+              "y": 753,
+              "w": 356,
+              "h": 343
+            }
+          },
+          {
+            "el": "div.mt-3.space-y-2 \"Discord needed to deliver unread-message counts across millions of cha\"",
+            "box": {
+              "x": 34,
+              "y": 849,
+              "w": 322,
+              "h": 230
+            }
+          },
+          {
+            "el": "input.w-full.rounded-lg.border",
+            "box": {
+              "x": 34,
+              "y": 849,
+              "w": 322,
+              "h": 46
+            }
+          },
+          {
+            "el": "textarea.w-full.min-w-0.resize-none \"Discord needed to deliver unread-message counts across millions of cha\"",
+            "box": {
+              "x": 34,
+              "y": 903,
+              "w": 322,
+              "h": 118
+            }
+          },
+          {
+            "el": "button.flex.w-full.items-center \"Generate with selected provider\"",
+            "box": {
+              "x": 34,
+              "y": 1035,
+              "w": 322,
+              "h": 44
+            }
+          },
+          {
+            "el": "svg",
+            "box": {
+              "x": 71,
+              "y": 1050,
+              "w": 13,
+              "h": 13
+            }
+          },
+          {
+            "el": "path",
+            "box": {
+              "x": 72,
+              "y": 1051,
+              "w": 11,
+              "h": 11
+            }
+          },
+          {
+            "el": "section.mt-6 \"RemindersDaily Catch UpA quiet on-device nudge at your chosen time.Rem\"",
+            "box": {
+              "x": 17,
+              "y": 1120,
+              "w": 356,
+              "h": 210
+            }
+          },
+          {
+            "el": "p.cu-mono.mb-1.text-[9px] \"Reminders\"",
+            "box": {
+              "x": 17,
+              "y": 1120,
+              "w": 356,
+              "h": 14
+            }
+          },
+          {
+            "el": "div.rounded-2xl.border.border-[rgb(var(--cu-line)/0.08)] \"Daily Catch UpA quiet on-device nudge at your chosen time.Reminder tim\"",
+            "box": {
+              "x": 17,
+              "y": 1133,
+              "w": 356,
+              "h": 197
+            }
+          },
+          {
+            "el": "div.flex.items-center.justify-between \"Daily Catch UpA quiet on-device nudge at your chosen time.\"",
+            "box": {
+              "x": 34,
+              "y": 1134,
+              "w": 322,
+              "h": 63
+            }
+          }
+        ],
+        "clipped": [
+          {
+            "el": "a.sr-only.focus:not-sr-only.focus:fixed \"Skip to main content\"",
+            "scrollWidth": 144,
+            "clientWidth": 1
+          },
+          {
+            "el": "input.w-full.rounded-lg.border",
+            "scrollWidth": 597,
+            "clientWidth": 320
+          }
+        ],
+        "lowContrast": [],
+        "invisibleButtons": [],
+        "brokenIcons": []
+      }
+    },
+    {
+      "label": "mobile-settings",
+      "report": {
+        "viewport": {
+          "vw": 390,
+          "vh": 844
+        },
+        "documentScroll": {
+          "w": 390,
+          "h": 844
+        },
+        "root": {
+          "box": {
+            "x": 0,
+            "y": 0,
+            "w": 390,
+            "h": 844
+          },
+          "scrollW": 388,
+          "clientW": 388
+        },
+        "counts": {
+          "visibleElements": 248,
+          "buttons": 29
+        },
+        "outside": [
+          {
+            "el": "section.mt-6 \"AI engineGeminiYour Google API keyCloudflareWorkers AI NeuronsGoogle A\"",
+            "box": {
+              "x": 17,
+              "y": 325,
+              "w": 356,
+              "h": 771
+            }
+          },
+          {
+            "el": "div.mt-3.rounded-2xl.border \"Test the pipelinePaste any article title and a short summary. Runs all\"",
+            "box": {
+              "x": 17,
+              "y": 753,
+              "w": 356,
+              "h": 343
+            }
+          },
+          {
+            "el": "div.mt-3.space-y-2 \"Discord needed to deliver unread-message counts across millions of cha\"",
+            "box": {
+              "x": 34,
+              "y": 849,
+              "w": 322,
+              "h": 230
+            }
+          },
+          {
+            "el": "input.w-full.rounded-lg.border",
+            "box": {
+              "x": 34,
+              "y": 849,
+              "w": 322,
+              "h": 46
+            }
+          },
+          {
+            "el": "textarea.w-full.min-w-0.resize-none \"Discord needed to deliver unread-message counts across millions of cha\"",
+            "box": {
+              "x": 34,
+              "y": 903,
+              "w": 322,
+              "h": 118
+            }
+          },
+          {
+            "el": "button.flex.w-full.items-center \"Generate with selected provider\"",
+            "box": {
+              "x": 34,
+              "y": 1035,
+              "w": 322,
+              "h": 44
+            }
+          },
+          {
+            "el": "svg",
+            "box": {
+              "x": 71,
+              "y": 1050,
+              "w": 13,
+              "h": 13
+            }
+          },
+          {
+            "el": "path",
+            "box": {
+              "x": 72,
+              "y": 1051,
+              "w": 11,
+              "h": 11
+            }
+          },
+          {
+            "el": "section.mt-6 \"RemindersDaily Catch UpA quiet on-device nudge at your chosen time.Rem\"",
+            "box": {
+              "x": 17,
+              "y": 1120,
+              "w": 356,
+              "h": 210
+            }
+          },
+          {
+            "el": "p.cu-mono.mb-1.text-[9px] \"Reminders\"",
+            "box": {
+              "x": 17,
+              "y": 1120,
+              "w": 356,
+              "h": 14
+            }
+          },
+          {
+            "el": "div.rounded-2xl.border.border-[rgb(var(--cu-line)/0.08)] \"Daily Catch UpA quiet on-device nudge at your chosen time.Reminder tim\"",
+            "box": {
+              "x": 17,
+              "y": 1133,
+              "w": 356,
+              "h": 197
+            }
+          },
+          {
+            "el": "div.flex.items-center.justify-between \"Daily Catch UpA quiet on-device nudge at your chosen time.\"",
+            "box": {
+              "x": 34,
+              "y": 1134,
+              "w": 322,
+              "h": 63
+            }
+          }
+        ],
+        "clipped": [
+          {
+            "el": "a.sr-only.focus:not-sr-only.focus:fixed \"Skip to main content\"",
+            "scrollWidth": 144,
+            "clientWidth": 1
+          },
+          {
+            "el": "input.w-full.rounded-lg.border",
+            "scrollWidth": 597,
+            "clientWidth": 320
+          }
+        ],
+        "lowContrast": [],
+        "invisibleButtons": [],
+        "brokenIcons": []
+      }
+    },
+    {
+      "label": "desktop-deepdive",
+      "report": {
+        "viewport": {
+          "vw": 1280,
+          "vh": 800
+        },
+        "documentScroll": {
+          "w": 1280,
+          "h": 800
+        },
+        "root": {
+          "box": {
+            "x": 360,
+            "y": 0,
+            "w": 560,
+            "h": 800
+          },
+          "scrollW": 558,
+          "clientW": 558
+        },
+        "counts": {
+          "visibleElements": 548,
+          "buttons": 31
+        },
+        "outside": [
+          {
+            "el": "button.shrink-0.rounded-full.border \"Replication\"",
+            "box": {
+              "x": 1232,
+              "y": 91,
+              "w": 107,
+              "h": 36
+            }
+          },
+          {
+            "el": "div.space-y-5.px-4.pb-8 \"CachingScaling Netflix's Edge Caching with a Tiered Cache HierarchyNet\"",
+            "box": {
+              "x": 361,
+              "y": 85,
+              "w": 558,
+              "h": 4366
+            }
+          },
+          {
+            "el": "div.rounded-2xl.border.border-[rgb(var(--cu-line)/0.08)] \"01 · Problem & scaleThe edge layer serves millions of requests per sec\"",
+            "box": {
+              "x": 377,
+              "y": 374,
+              "w": 526,
+              "h": 429
+            }
+          },
+          {
+            "el": "div \"02 · Architecture canvasinteractive7 nodes · pinch to zoom · tap to in\"",
+            "box": {
+              "x": 377,
+              "y": 823,
+              "w": 526,
+              "h": 535
+            }
+          },
+          {
+            "el": "div.mb-2.flex.items-baseline \"02 · Architecture canvasinteractive\"",
+            "box": {
+              "x": 377,
+              "y": 823,
+              "w": 526,
+              "h": 14
+            }
+          },
+          {
+            "el": "p.cu-mono.text-[9px].font-bold \"02 · Architecture canvas\"",
+            "box": {
+              "x": 377,
+              "y": 823,
+              "w": 158,
+              "h": 14
+            }
+          },
+          {
+            "el": "span.cu-mono.text-[9px].text-[rgb(var(--cu-text-3))] \"interactive\"",
+            "box": {
+              "x": 849,
+              "y": 823,
+              "w": 54,
+              "h": 14
+            }
+          },
+          {
+            "el": "div.relative.overflow-hidden.rounded-2xl \"7 nodes · pinch to zoom · tap to inspectsegment requestL1 miss, regist\"",
+            "box": {
+              "x": 377,
+              "y": 845,
+              "w": 526,
+              "h": 330
+            }
+          },
+          {
+            "el": "div.pointer-events-none.absolute.left-3 \"7 nodes · pinch to zoom · tap to inspect\"",
+            "box": {
+              "x": 390,
+              "y": 858,
+              "w": 277,
+              "h": 24
+            }
+          },
+          {
+            "el": "span.cu-dot-live.h-1.5.w-1.5",
+            "box": {
+              "x": 401,
+              "y": 866,
+              "w": 6,
+              "h": 6
+            }
+          },
+          {
+            "el": "span.cu-mono.text-[9px].uppercase \"7 nodes · pinch to zoom · tap to inspect\"",
+            "box": {
+              "x": 415,
+              "y": 863,
+              "w": 241,
+              "h": 14
+            }
+          },
+          {
+            "el": "div.absolute.right-3.top-3",
+            "box": {
+              "x": 820,
+              "y": 858,
+              "w": 70,
+              "h": 32
+            }
+          }
+        ],
+        "clipped": [
+          {
+            "el": "a.sr-only.focus:not-sr-only.focus:fixed \"Skip to main content\"",
+            "scrollWidth": 144,
+            "clientWidth": 1
+          },
+          {
+            "el": "article.absolute.inset-x-0.top-0 \"NNetflix Technology Blog·Jul 18, 2023CachingScaling Netflix's Edge Cac\"",
+            "scrollWidth": 528,
+            "clientWidth": 524
+          },
+          {
+            "el": "span.sr-only \"Tiered Edge Cache, Single-Flight Request Coalescing, Consistent Hashin\"",
+            "scrollWidth": 664,
+            "clientWidth": 1
+          },
+          {
+            "el": "article.absolute.inset-x-0.top-0 \"UUber Engineering·Oct 11, 2022ShardingSharding Uber's Geospatial Index\"",
+            "scrollWidth": 528,
+            "clientWidth": 524
+          },
+          {
+            "el": "span.sr-only \"H3 Hex-Grid Spatial Sharding, Adaptive Sub-sharding of Hot Cells, Dual\"",
+            "scrollWidth": 685,
+            "clientWidth": 1
+          },
+          {
+            "el": "article.absolute.inset-x-0.top-0 \"TThe Cloudflare Blog·Mar 28, 2023ConsensusStrongly Coordinated State w\"",
+            "scrollWidth": 528,
+            "clientWidth": 524
+          },
+          {
+            "el": "span.sr-only \"Single-Threaded Durable Actor, WebSocket Hibernation, Input-Gating Lea\"",
+            "scrollWidth": 858,
+            "clientWidth": 1
+          }
+        ],
+        "lowContrast": [],
+        "invisibleButtons": [
+          {
+            "el": "button.flex.h-8.w-8",
+            "box": {
+              "x": 392,
+              "y": 1311,
+              "w": 32,
+              "h": 32
+            },
+            "opacity": "0.3"
+          }
+        ],
+        "brokenIcons": []
+      }
+    }
+  ],
+  "screenshots": [
+    "C:\\Users\\varun\\Desktop\\sysDesign\\tests\\screenshots\\catchup-feed-first-load.png",
+    "C:\\Users\\varun\\Desktop\\sysDesign\\tests\\screenshots\\catchup-feed-mobile.png",
+    "C:\\Users\\varun\\Desktop\\sysDesign\\tests\\screenshots\\catchup-deepdive-mobile.png",
+    "C:\\Users\\varun\\Desktop\\sysDesign\\tests\\screenshots\\catchup-quiz-empty-mobile.png",
+    "C:\\Users\\varun\\Desktop\\sysDesign\\tests\\screenshots\\catchup-quiz-mobile.png",
+    "C:\\Users\\varun\\Desktop\\sysDesign\\tests\\screenshots\\catchup-library-mobile.png",
+    "C:\\Users\\varun\\Desktop\\sysDesign\\tests\\screenshots\\catchup-settings-mobile.png",
+    "C:\\Users\\varun\\Desktop\\sysDesign\\tests\\screenshots\\catchup-settings-light-mobile.png",
+    "C:\\Users\\varun\\Desktop\\sysDesign\\tests\\screenshots\\catchup-tab-stuck-bug.png",
+    "C:\\Users\\varun\\Desktop\\sysDesign\\tests\\screenshots\\catchup-feed-desktop.png",
+    "C:\\Users\\varun\\Desktop\\sysDesign\\tests\\screenshots\\catchup-deepdive-desktop.png"
+  ]
+}

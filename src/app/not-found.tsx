@@ -44,41 +44,51 @@ const RECOVERY_LINKS = [
 export default function NotFound() {
   return (
     <SiteChrome>
-      <main className="section-container flex min-h-[60vh] flex-col justify-center py-20">
-        <p className="eyebrow">
-          <span className="h-1.5 w-1.5 rounded-full bg-brass" />
-          404 · Route not found
-        </p>
-        <h1 className="mt-6 max-w-2xl text-balance text-4xl font-semibold leading-[1.06] tracking-tight text-content md:text-5xl">
+      <main className="section-container relative flex min-h-[60vh] flex-col justify-center overflow-hidden py-20">
+        <span
+          aria-hidden="true"
+          className="ghost-num pointer-events-none absolute -right-4 top-8 select-none text-[clamp(9rem,24vw,19rem)] leading-none opacity-60"
+        >
+          404
+        </span>
+
+        <p className="kicker">404 · Route not found</p>
+        <h1 className="mt-6 max-w-2xl text-balance font-display text-[clamp(2.4rem,5vw,3.6rem)] leading-[1.02] tracking-[-0.025em] text-content">
           This part of the canvas is empty.
         </h1>
         <p className="mt-6 max-w-2xl text-pretty text-[15px] leading-relaxed text-content-secondary">
-          The page you asked for does not exist at this address. Nothing was lost — your local progress and designs
-          stay in this browser. Pick a well-known route below to get back on track.
+          The page you asked for does not exist at this address. Nothing was lost — your local progress
+          and designs stay in this browser. Pick a well-known route below to get back on track.
         </p>
 
-        <section aria-label="Recommended pages" className="mt-12 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <section aria-label="Recommended pages" className="mt-12 max-w-4xl border-t border-line/70">
           {RECOVERY_LINKS.map((link) => (
             <Link
               key={link.href}
               href={link.href}
-              className="group flex h-full flex-col rounded-2xl border border-line bg-app/50 p-5 shadow-card transition-colors hover:border-brass/50"
+              className="group grid items-baseline gap-x-5 gap-y-1 border-b border-line/70 py-4 transition-colors hover:bg-app/25 sm:grid-cols-[10rem_1fr_auto]"
             >
-              <span className="flex items-center justify-between gap-3">
-                <span className="text-[14px] font-medium text-content">{link.label}</span>
+              <span className="font-display text-[18px] leading-tight text-content transition-colors group-hover:text-brass-bright">
+                {link.label}
+              </span>
+              <span className="text-[13px] leading-relaxed text-content-secondary">{link.detail}</span>
+              <span className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.12em] text-brass/80">
+                {link.href}
                 <ArrowRight
-                  size={15}
-                  className="shrink-0 text-content-tertiary transition-transform group-hover:translate-x-0.5 group-hover:text-brass"
+                  size={13}
+                  aria-hidden="true"
+                  className="shrink-0 -translate-x-1 text-brass opacity-0 transition-[transform,opacity] duration-300 group-hover:translate-x-0 group-hover:opacity-100"
                 />
               </span>
-              <span className="mt-2 flex-1 text-[13px] leading-relaxed text-content-secondary">{link.detail}</span>
-              <span className="mt-3 font-mono text-[11px] text-brass">{link.href}</span>
             </Link>
           ))}
         </section>
 
-        <p className="mt-10 text-[12px] leading-relaxed text-content-tertiary">
-          Followed an old link? The archive at <Link href="/learn" className="underline decoration-line-strong underline-offset-4 hover:text-content">/learn</Link>{" "}
+        <p className="mt-10 max-w-2xl text-[12px] leading-relaxed text-content-tertiary">
+          Followed an old link? The archive at{" "}
+          <Link href="/learn" className="link-ink text-content-secondary">
+            /learn
+          </Link>{" "}
           still holds the earlier lessons, but the seven guided paths are the current curriculum.
         </p>
       </main>

@@ -11,7 +11,22 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: ["var(--font-outfit)", "ui-sans-serif", "system-ui", "sans-serif"],
-        mono: ["ui-monospace", "SFMono-Regular", "Menlo", "Consolas", "monospace"],
+        display: ["var(--font-display)", "ui-serif", "Georgia", "Cambria", "serif"],
+        mono: ["var(--font-mono)", "ui-monospace", "SFMono-Regular", "Menlo", "Consolas", "monospace"],
+      },
+      /**
+       * Editorial radius scale: surfaces read as plates and rules, not pills.
+       * Halved from the Tailwind defaults; `rounded-full` is untouched so
+       * genuine circles (dots, avatars, rails) stay circular.
+       */
+      borderRadius: {
+        sm: "0.0625rem",
+        DEFAULT: "0.125rem",
+        md: "0.1875rem",
+        lg: "0.25rem",
+        xl: "0.375rem",
+        "2xl": "0.5rem",
+        "3xl": "0.75rem",
       },
       colors: {
         zinc: {

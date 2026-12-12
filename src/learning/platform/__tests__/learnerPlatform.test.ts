@@ -12,7 +12,12 @@ import {
   type KvCacheInput,
 } from "@/learning/platform/calculators";
 import { getPlatformLab, PLATFORM_LABS } from "@/learning/platform/labCatalog";
-import { rateRecall, selectRecallQuestions, shuffleQuizChoices } from "@/learning/platform/quizSelect";
+import {
+  dueSm2FromLearnerState,
+  rateRecall,
+  selectRecallQuestions,
+  shuffleQuizChoices,
+} from "@/learning/platform/quizSelect";
 import {
   commitLearnerState,
   exportLearnerJson,
@@ -838,6 +843,99 @@ describe("notation decoder", () => {
 
   it("returns no matches for an unknown symbol", () => {
     expect(decodeNotation("this-symbol-does-not-exist")).toEqual([]);
+  });
+});
+
+describe("SM-2 resurfacing in the localStorage learner store", () => {
+  it("adds a lapse card for a missed concept without changing the legacy FSRS card", () => {
+    const state = rateRecall(emptyLearnerState(), readQuestion, false, NOW_MS);
+    const record = state.mastery[readQuestion.topicId];
+    expect(record.fsrs).toMatchObject({ reps: 1, state: "learning" });
+    expect(record.sm2).toMatchObject({
+      cardId: readQuestion.topicId,
+      ease: 1.96,
+      repetitions: 0,
+      intervalDays: 1,
+      lapses: 1,
+      dueAt: NOW_MS + DAY_MS,
+      lastReviewedAt: NOW_MS,
+    });
+  });
+
+  it("preserves both legacy FSRS surfaces across an export/import round trip", () => {
+    const missed = rateRecall(emptyLearnerState(), readQuestion, false, NOW_MS);
+    const correct = rateRecall(missed, makeQuestion("second", "second-topic"), true, NOW_MS + 60_000);
+    const reloaded = importLearnerJson(exportLearnerJson(correct));
+
+    expect(reloaded).toEqual(correct);
+    expect(reloaded.quizHistory).toHaveLength(2);
+    expect(reloaded.notes).toEqual({});
+    expect(reloaded.mastery[readQuestion.topicId].fsrs).toEqual(
+      correct.mastery[readQuestion.topicId].fsrs,
+    );
+    expect(reloaded.mastery[readQuestion.topicId].sm2?.ease).toBeCloseTo(1.96, 10);
+    expect(reloaded.mastery["second-topic"].sm2?.repetitions).toBe(1);
+    expect(reloaded.mastery["second-topic"].sm2?.intervalDays).toBe(1);
+  });
+
+  it("drops a malformed additive sm2 field but keeps the FSRS record intact", () => {
+    const persisted = {
+      ...emptyLearnerState(),
+      mastery: {
+        "read-topic": {
+          correct: 2,
+          incorrect: 1,
+          lastReviewedAt: new Date(NOW_MS).toISOString(),
+          fsrsCardId: "read-topic",
+          fsrs: {
+            cardId: "read-topic",
+            due: new Date(NOW_MS + DAY_MS).toISOString(),
+            stability: 3,
+            difficulty: 6,
+            elapsedDays: 1,
+            scheduledDays: 2,
+            reps: 2,
+            lapses: 1,
+            state: "review" as const,
+            lastReview: new Date(NOW_MS).toISOString(),
+          },
+          sm2: { cardId: "read-topic", ease: -1 },
+        },
+      },
+    };
+    const normalized = normalizeLearnerState(persisted);
+    expect(normalized.mastery["read-topic"].fsrs?.stability).toBe(3);
+    expect(normalized.mastery["read-topic"].sm2).toBeUndefined();
+    expect(isLearnerState(normalized)).toBe(true);
+  });
+
+  it("selects due missed concepts from the learner snapshot and ranks them first", () => {
+    const other = makeQuestion("other", "other-topic");
+    let state: LearnerStateV1 = {
+      ...emptyLearnerState(),
+      visitedTopics: [readQuestion.topicId, other.topicId],
+    };
+    state = rateRecall(state, readQuestion, false, NOW_MS);
+    state = rateRecall(state, other, true, NOW_MS);
+    // Move the correctly recalled card into the future so only the miss is due.
+    state = {
+      ...state,
+      mastery: {
+        ...state.mastery,
+        [other.topicId]: {
+          ...state.mastery[other.topicId],
+          sm2: { ...state.mastery[other.topicId].sm2!, dueAt: NOW_MS + 5 * DAY_MS },
+        },
+      },
+    };
+
+    // A lapse resurfaces the concept one day later; a correct recall stays out.
+    const dueAt = NOW_MS + DAY_MS;
+    const due = dueSm2FromLearnerState(state, dueAt);
+    expect(due.map((card) => card.cardId)).toEqual([readQuestion.topicId]);
+    expect(
+      selectRecallQuestions(state, [other, readQuestion], 2, dueAt, dueAt).map((q) => q.id),
+    ).toEqual([readQuestion.id, other.id]);
   });
 });
 

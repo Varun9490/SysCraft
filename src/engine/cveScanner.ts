@@ -7,6 +7,11 @@ import {
   type StrideCategory,
 } from "@/data/cveIntelligence";
 import { SEED_RESOURCE_MAP } from "@/data/seedResources";
+import {
+  canonicalSecurityResourceId,
+  checkPathDefense,
+  type PathDefenseVerdict,
+} from "@/engine/securitySimulation";
 
 /**
  * Browser-safe CVE intelligence engine.
@@ -64,6 +69,8 @@ export interface ExposedNode {
   matchingCves: CveIntelligenceItem[];
   mitigatedByTopology: boolean;
   mitigationReason: string;
+  /** Path-aware evidence from the shared attack simulation engine. */
+  pathVerdict?: PathDefenseVerdict;
 }
 
 export type StrideStatus = "hardened" | "partial" | "exposed";
@@ -80,6 +87,190 @@ export interface SecurityAudit {
   zeroTrustChecks: ZeroTrustCheck[];
   exposedNodes: ExposedNode[];
   strideBreakdown: StrideBreakdownEntry[];
+}
+
+/**
+ * Hard resource ceilings for live feeds. A custom URL is untrusted input, so
+ * every dimension that could be used to exhaust the browser is bounded: URL
+ * length, redirect hops, response bytes, record count, and string length.
+ */
+export const CVE_FEED_LIMITS = {
+  maxUrlLength: 2048,
+  maxRedirects: 3,
+  maxBytes: 2_000_000,
+  maxRecords: 24,
+  maxStringLength: 4096,
+  maxIdLength: 128,
+  minTimeoutMs: 1500,
+  maxTimeoutMs: 15_000,
+} as const;
+
+/* ---- SSRF guard: browser-safe host classification ---------------------- */
+
+const BLOCKED_HOSTNAMES = new Set([
+  "localhost",
+  "localhost.localdomain",
+  "metadata",
+  "metadata.goog",
+  "metadata.google.internal",
+  "instance-data",
+  "instance-data.ec2.internal",
+  "kubernetes.default",
+  "kubernetes.default.svc",
+]);
+
+function parseIpv4(host: string): [number, number, number, number] | null {
+  const parts = host.split(".");
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const value = Number(part);
+    if (value > 255) return null;
+    octets.push(value);
+  }
+  return octets as [number, number, number, number];
+}
+
+function isBlockedIpv4(octets: readonly [number, number, number, number]): boolean {
+  const [a, b, c] = octets;
+  if (a === 0 || a === 10 || a === 127) return true; // defaults, RFC1918 /8, loopback
+  if (a === 169 && b === 254) return true; // link-local + cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918 /12
+  if (a === 192 && b === 168) return true; // RFC1918 /16
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF / documentation
+  if (a === 192 && b === 88 && c === 99) return true; // deprecated relay
+  if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking
+  if (a === 198 && b === 51 && c === 100) return true; // documentation
+  if (a === 203 && b === 0 && c === 113) return true; // documentation
+  if (a >= 224) return true; // multicast + reserved + broadcast
+  return false;
+}
+
+function parseIpv6(host: string): number[] | null {
+  let normalized = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (normalized.includes(".")) {
+    const split = normalized.lastIndexOf(":");
+    if (split < 0) return null;
+    const ipv4 = parseIpv4(normalized.slice(split + 1));
+    if (!ipv4) return null;
+    const high = ((ipv4[0] << 8) | ipv4[1]).toString(16);
+    const low = ((ipv4[2] << 8) | ipv4[3]).toString(16);
+    normalized = `${normalized.slice(0, split + 1)}${high}:${low}`;
+  }
+  const halves = normalized.split("::");
+  if (halves.length > 2) return null;
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const groups: number[] = [];
+    for (const group of side.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
+      groups.push(Number.parseInt(group, 16));
+    }
+    return groups;
+  };
+  const left = parseSide(halves[0]);
+  const right = halves.length === 2 ? parseSide(halves[1]) : [];
+  if (left === null || right === null) return null;
+  if (halves.length === 1) return left.length === 8 ? left : null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isBlockedIpv6(groups: readonly number[]): boolean {
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+  if (groups.every((group) => group === 0)) return true; // unspecified ::
+  if (groups.slice(0, 7).every((group) => group === 0) && g7 === 1) return true; // ::1
+  if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+  if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((g0 & 0xff00) === 0xff00) return true; // multicast
+  if (g0 === 0x2001 && g1 === 0x0db8) return true; // documentation
+  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true; // discard-only
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+    // IPv4-mapped ::ffff:a.b.c.d inherits the IPv4 policy.
+    return isBlockedIpv4([(g6 >> 8) & 0xff, g6 & 0xff, (g7 >> 8) & 0xff, g7 & 0xff]);
+  }
+  return false;
+}
+
+/** True for loopback, RFC1918, link-local/metadata, reserved or private hosts. */
+export function isBlockedCveFeedHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (!host) return true;
+  if (
+    BLOCKED_HOSTNAMES.has(host) ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".localdomain") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".local")
+  ) {
+    return true;
+  }
+  const ipv4 = parseIpv4(host);
+  if (ipv4) return isBlockedIpv4(ipv4);
+  const ipv6 = parseIpv6(host);
+  if (ipv6) return isBlockedIpv6(ipv6);
+  return false;
+}
+
+function isIpLiteralHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "");
+  return parseIpv4(host) !== null || parseIpv6(host) !== null;
+}
+
+/**
+ * Accept only short, credential-free HTTPS URLs from public hosts. Returns
+ * null for anything else so callers can degrade to the curated cache without
+ * throwing. Private/metadata hosts are rejected even when written as IP
+ * literals or DNS names.
+ */
+export function normalizeCveFeedUrl(input: string | undefined | null): string | null {
+  const trimmed = (input ?? "").trim();
+  if (!trimmed || trimmed.length > CVE_FEED_LIMITS.maxUrlLength) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "https:") return null;
+    if (url.username || url.password) return null;
+    if (url.hostname.length > 253) return null;
+    if (isBlockedCveFeedHost(url.hostname)) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Browser-only best-effort DNS preflight via a fixed public DNS-over-HTTPS
+ * resolver. Node tests skip this (there is no browser-safe DNS API), while the
+ * static-export browser path fails closed if a hostname resolves privately.
+ */
+async function assertPublicDnsHost(hostname: string, signal: AbortSignal | undefined): Promise<void> {
+  if (typeof window === "undefined" || isIpLiteralHost(hostname)) return;
+  const name = hostname.replace(/\.$/, "");
+  for (const type of ["A", "AAAA"]) {
+    const url = `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=${type}`;
+    const response = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "application/dns-json" },
+      signal,
+      redirect: "manual",
+    });
+    if (!response.ok) throw new Error("DNS preflight failed");
+    const payload: unknown = JSON.parse(await readBoundedBody(response)) as unknown;
+    const record = asRecord(payload);
+    const answers = Array.isArray(record?.Answer) ? record!.Answer : [];
+    for (const entry of answers) {
+      const answer = asRecord(entry);
+      const data = typeof answer?.data === "string" ? answer.data.replace(/\.$/, "") : "";
+      if (data && isBlockedCveFeedHost(data)) throw new Error("host resolves to a private address");
+    }
+  }
+}
+
+function boundedText(value: string, max: number = CVE_FEED_LIMITS.maxStringLength): string {
+  return value.length > max ? value.slice(0, max) : value;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -367,8 +558,9 @@ function titleFromDescription(description: string, id: string): string {
  * record always produces the same architecture mapping.
  */
 export function mapRawCveToArchitecture(raw: RawCveRecord): CveIntelligenceItem {
-  const description = `${raw.description ?? ""}`.trim();
-  const haystack = `${raw.id} ${description}`.toLowerCase();
+  const description = boundedText(`${raw.description ?? ""}`.trim());
+  const id = boundedText(`${raw.id ?? ""}`.trim(), CVE_FEED_LIMITS.maxIdLength) || "CVE-UNKNOWN";
+  const haystack = `${id} ${description}`.toLowerCase();
   const tags = new Set<string>();
   const primitives = new Set<string>();
   const votes = new Map<CveEcosystem, number>();
@@ -396,8 +588,8 @@ export function mapRawCveToArchitecture(raw: RawCveRecord): CveIntelligenceItem 
   const context = ECOSYSTEM_CONTEXT[ecosystem] ?? "";
 
   return {
-    id: raw.id,
-    title: titleFromDescription(description, raw.id),
+    id,
+    title: titleFromDescription(description, id),
     published,
     cvss,
     severity: severityFromScore(cvss),
@@ -410,7 +602,7 @@ export function mapRawCveToArchitecture(raw: RawCveRecord): CveIntelligenceItem 
     mitigationPattern: MITIGATION_BY_STRIDE[stride],
     recommendedDefensePrimitives: classifyDefenses(tags, affected),
     exploitedInWild,
-    sourceUrl: raw.sourceUrl ?? `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(raw.id)}`,
+    sourceUrl: boundedText(raw.sourceUrl ?? `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(id)}`),
   };
 }
 
@@ -427,7 +619,8 @@ function asRecord(value: unknown): UnknownRecord | null {
 }
 
 function asText(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+  if (typeof value !== "string" || value.trim().length === 0) return undefined;
+  return boundedText(value.trim());
 }
 
 function asNumber(value: unknown): number | undefined {
@@ -651,20 +844,91 @@ function mergeFeeds(live: CveIntelligenceItem[]): CveIntelligenceItem[] {
   });
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+async function readBoundedBody(response: Response): Promise<string> {
+  const reader = response.body?.getReader?.();
+  if (!reader) {
+    const text = await response.text();
+    if (text.length > CVE_FEED_LIMITS.maxBytes) throw new Error("feed body too large");
+    return text;
+  }
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!(value instanceof Uint8Array)) throw new Error("feed body is not binary");
+    bytes += value.byteLength;
+    if (bytes > CVE_FEED_LIMITS.maxBytes) throw new Error("feed body too large");
+    text += decoder.decode(value, { stream: true });
+  }
+  text += decoder.decode();
+  return text;
+}
+
+async function fetchBoundedJson(
+  initialUrl: string,
+  signal: AbortSignal | undefined,
+): Promise<{ payload: unknown; finalUrl: string }> {
+  let currentUrl = normalizeCveFeedUrl(initialUrl);
+  if (!currentUrl) throw new Error("feed URL rejected");
+
+  for (let hop = 0; hop <= CVE_FEED_LIMITS.maxRedirects; hop += 1) {
+    // Re-applied on every hop: a public-looking URL may redirect to a private
+    // host, and the browser path also resolves DNS before dialing the target.
+    await assertPublicDnsHost(new URL(currentUrl).hostname, signal);
+    const response = await fetch(currentUrl, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal,
+      redirect: "manual",
+      cache: "no-store",
+    });
+    if (REDIRECT_STATUSES.has(response.status)) {
+      const location = response.headers?.get?.("location");
+      if (!location) throw new Error("redirect without a location");
+      const resolved = new URL(location, currentUrl).href;
+      const nextUrl = normalizeCveFeedUrl(resolved);
+      if (!nextUrl) throw new Error("redirect target rejected");
+      currentUrl = nextUrl;
+      continue;
+    }
+    if (!response.ok) throw new Error(`feed responded ${response.status}`);
+    const text = await readBoundedBody(response);
+    return { payload: JSON.parse(text) as unknown, finalUrl: currentUrl };
+  }
+  throw new Error("feed exceeded redirect budget");
+}
+
 /**
  * Fetch a live CVE feed and merge it over the curated cache. Never rejects:
- * network failures, CORS blocks, rate limits, and malformed JSON all degrade to
- * the offline cache so the hub always renders.
+ * network failures, CORS blocks, rate limits, invalid custom URLs, oversized
+ * bodies, record floods, and malformed JSON all degrade to the offline cache so
+ * the hub always renders.
  */
 export async function scrapeLiveCveFeed(
   options: { keyword?: string; customFeedUrl?: string; timeoutMs?: number } = {},
 ): Promise<CveFeedResult> {
   const keyword = options.keyword?.trim() || "kubernetes";
-  const timeoutMs = Math.max(1500, options.timeoutMs ?? 6500);
-  const url =
-    options.customFeedUrl?.trim() ||
-    `https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=${encodeURIComponent(keyword)}&resultsPerPage=12`;
+  const timeoutMs = Math.min(
+    CVE_FEED_LIMITS.maxTimeoutMs,
+    Math.max(CVE_FEED_LIMITS.minTimeoutMs, options.timeoutMs ?? 6500),
+  );
+  const defaultUrl = `https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=${encodeURIComponent(keyword)}&resultsPerPage=12`;
+  const customRequested = Boolean(options.customFeedUrl?.trim());
+  const customUrl = normalizeCveFeedUrl(options.customFeedUrl);
+  const url = customRequested ? customUrl : defaultUrl;
   const timestamp = new Date().toISOString();
+  const offline = (): CveFeedResult => ({
+    items: curatedFallback(options.keyword),
+    source: "Curated NVD / CISA KEV / CVE.now Intelligence Cache (Offline-Ready)",
+    liveScraped: false,
+    timestamp,
+  });
+  // A rejected custom URL never triggers a silent request to a different host.
+  if (customRequested && !url) return offline();
 
   try {
     if (typeof fetch !== "function") throw new Error("fetch unavailable");
@@ -675,21 +939,16 @@ export async function scrapeLiveCveFeed(
         : null;
 
     try {
-      const response = await fetch(url, {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        signal: controller?.signal,
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error(`feed responded ${response.status}`);
-      const payload: unknown = await response.json();
+      const { payload, finalUrl } = await fetchBoundedJson(url!, controller?.signal);
       const rawRecords = extractRawRecords(payload);
       if (rawRecords.length === 0) throw new Error("feed returned no usable CVE records");
 
-      const liveItems = rawRecords.map((raw) => mapRawCveToArchitecture(raw));
+      const liveItems = rawRecords
+        .slice(0, CVE_FEED_LIMITS.maxRecords)
+        .map((raw) => mapRawCveToArchitecture(raw));
       return {
         items: mergeFeeds(liveItems),
-        source: sourceLabelFor(url),
+        source: sourceLabelFor(finalUrl),
         liveScraped: true,
         timestamp,
       };
@@ -824,30 +1083,51 @@ export function auditCanvasSecurityArchitecture(
   edges: SecurityAuditEdge[],
   cveFeed: CveIntelligenceItem[] = CURATED_CVE_FEED,
 ): SecurityAudit {
-  const resourceIds = new Set(nodes.map((node) => node.resourceId));
+  // Canonical ids + directed edges are fed into the SAME path engine that
+  // powers attack playback. Presence-only credit was the false-green bug.
+  const canonicalIds = nodes.map((node) => canonicalSecurityResourceId(node.resourceId));
+  const resourceIds = new Set(canonicalIds);
   const nodeIds = new Set(nodes.map((node) => node.id));
+  const attackTopology = {
+    nodes: nodes.map((node) => ({ id: node.id, resourceId: node.resourceId })),
+    edges: edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target })),
+  };
   const inboundCount = new Map<string, number>();
   for (const edge of edges) {
     if (!nodeIds.has(edge.target)) continue;
     inboundCount.set(edge.target, (inboundCount.get(edge.target) ?? 0) + 1);
   }
 
-  /* ---- Zero-Trust checks ------------------------------------------------ */
+  /* ---- Zero-Trust checks (path-aware) ---------------------------------- */
   const zeroTrustChecks: ZeroTrustCheck[] = ZERO_TRUST_DEFINITIONS.map((definition) => {
-    const found = firstPresent(resourceIds, definition.candidates);
+    const canonicalCandidates = definition.candidates.map(canonicalSecurityResourceId);
     const multiAzDatabase = nodes.find(
-      (node) => DATABASE_PRIMITIVES.has(node.resourceId) && isMultiAzNode(node),
+      (node) => DATABASE_PRIMITIVES.has(canonicalSecurityResourceId(node.resourceId)) && isMultiAzNode(node),
     );
-    const passed = definition.id === "private-origin" ? Boolean(found ?? multiAzDatabase) : Boolean(found);
-    const evidence =
-      found !== undefined
-        ? `${primitiveLabel(found)} is on the canvas.`
-        : definition.id === "private-origin" && multiAzDatabase
-          ? `${multiAzDatabase.label} runs multi-AZ as a private origin.`
-          : `No ${primitiveLabel(definition.fixResourceId)} control is present.`;
+    const defenseIds =
+      definition.id === "private-origin" && multiAzDatabase
+        ? [...canonicalCandidates, canonicalSecurityResourceId(multiAzDatabase.resourceId)]
+        : canonicalCandidates;
+    const verdict = checkPathDefense({
+      topology: attackTopology,
+      defenseResourceIds: defenseIds,
+      label: definition.label,
+    });
+    const found = firstPresent(resourceIds, canonicalCandidates);
+    const multiAzPassed =
+      multiAzDatabase !== undefined &&
+      verdict.effectiveDefenseId === canonicalSecurityResourceId(multiAzDatabase.resourceId);
+    const passed = verdict.passed;
+    const evidence = passed
+      ? `${primitiveLabel(verdict.effectiveDefenseId ?? definition.fixResourceId)} is on the directed path before ${verdict.targetLayerId}: ${verdict.evidence}`
+      : found !== undefined
+        ? `${primitiveLabel(found)} is on the canvas but not on the directed path before ${verdict.targetLayerId}. ${verdict.evidence}`
+        : multiAzDatabase !== undefined && multiAzPassed === false
+          ? `${multiAzDatabase.label} runs multi-AZ, but no tunnel or multi-AZ hop lies on the verified path. ${verdict.evidence}`
+          : `No ${primitiveLabel(definition.fixResourceId)} control on the directed path. ${verdict.evidence}`;
     const detail = passed
       ? `${evidence} ${definition.description}`
-      : `${evidence} ${definition.description} Add ${primitiveLabel(definition.fixResourceId)} to close this gap.`;
+      : `${evidence} ${definition.description} Add ${primitiveLabel(definition.fixResourceId)} on the path to close this gap.`;
     return {
       id: definition.id,
       label: definition.label,
@@ -861,22 +1141,32 @@ export function auditCanvasSecurityArchitecture(
   const exposedNodes: ExposedNode[] = [];
 
   for (const node of nodes) {
-    const matchingCves = cveFeed.filter((cve) => cve.affectedPrimitives.includes(node.resourceId));
+    const nodeResourceId = canonicalSecurityResourceId(node.resourceId);
+    const matchingCves = cveFeed.filter((cve) =>
+      cve.affectedPrimitives.some(
+        (primitive) => canonicalSecurityResourceId(primitive) === nodeResourceId,
+      ),
+    );
     if (matchingCves.length === 0) continue;
 
-    const activeDefenses = new Set<string>();
-    for (const cve of matchingCves) {
-      for (const defense of cve.recommendedDefensePrimitives) {
-        if (resourceIds.has(defense)) activeDefenses.add(defense);
-      }
-    }
-
-    const mitigatedByTopology = activeDefenses.size > 0;
+    const defenseIds = Array.from(
+      new Set(
+        matchingCves.flatMap((cve) =>
+          cve.recommendedDefensePrimitives.map(canonicalSecurityResourceId),
+        ),
+      ),
+    );
+    const verdict = checkPathDefense({
+      topology: attackTopology,
+      targetNodeId: node.id,
+      defenseResourceIds: defenseIds,
+      label: `CVE exposure for ${node.label}`,
+    });
+    const mitigatedByTopology = verdict.passed;
     const ingress = inboundCount.get(node.id) ?? 0;
-    const defenseNames = Array.from(activeDefenses).map(primitiveLabel);
     const mitigationReason = mitigatedByTopology
-      ? `Mitigated by ${defenseNames.join(", ")} already on this canvas. The exposed primitive remains in scope for patching, but the defense-in-depth hop absorbs the attack path.`
-      : `No recommended defense primitive is present${ingress > 0 ? ` and ${ingress} inbound edge${ingress === 1 ? "" : "s"} reach this node` : " (the node has no inbound edge yet, so it is a latent risk rather than a reachable one)"}. Add ${matchingCves[0].recommendedDefensePrimitives.map(primitiveLabel).slice(0, 2).join(" + ")} to interrupt the blast radius.`;
+      ? `Mitigated on the directed path by ${primitiveLabel(verdict.effectiveDefenseId ?? "")} at ${verdict.blockedAt} before ${verdict.targetLayerId}. The primitive still needs patching, but this hop interrupts the attack path.`
+      : `No recommended defense lies on a directed path before this hop${ingress > 0 ? ` (${ingress} inbound edge${ingress === 1 ? "" : "s"} reach it)` : " (it has no inbound edge yet, so this is a latent risk rather than a reachable one)"}. ${verdict.evidence} Add ${matchingCves[0].recommendedDefensePrimitives.map(primitiveLabel).slice(0, 2).join(" + ")} on the path to interrupt the blast radius.`;
 
     exposedNodes.push({
       nodeId: node.id,
@@ -885,22 +1175,51 @@ export function auditCanvasSecurityArchitecture(
       matchingCves,
       mitigatedByTopology,
       mitigationReason,
+      pathVerdict: verdict,
     });
   }
 
   /* ---- STRIDE breakdown ------------------------------------------------- */
+  const strideVerdictCache = new Map<string, PathDefenseVerdict>();
+  const cveOnPathVerdict = (cveId: string, node: SecurityAuditNode): PathDefenseVerdict => {
+    const key = `${cveId}:${node.id}`;
+    const cached = strideVerdictCache.get(key);
+    if (cached) return cached;
+    const cve = cveFeed.find((item) => item.id === cveId);
+    const verdict = checkPathDefense({
+      topology: attackTopology,
+      targetNodeId: node.id,
+      defenseResourceIds: (cve?.recommendedDefensePrimitives ?? []).map(canonicalSecurityResourceId),
+      label: `STRIDE ${cveId}`,
+    });
+    strideVerdictCache.set(key, verdict);
+    return verdict;
+  };
+
   const strideBreakdown: StrideBreakdownEntry[] = STRIDE_CATEGORIES.map((category) => {
     const relevant = cveFeed.filter((cve) => cve.stride === category);
     const affectedRelevant = relevant.filter((cve) =>
-      cve.affectedPrimitives.some((primitive) => resourceIds.has(primitive)),
+      cve.affectedPrimitives.some((primitive) =>
+        resourceIds.has(canonicalSecurityResourceId(primitive)),
+      ),
     );
+    const nodesForCve = (cve: (typeof relevant)[number]) =>
+      nodes.filter((node) =>
+        cve.affectedPrimitives.some(
+          (primitive) =>
+            canonicalSecurityResourceId(primitive) === canonicalSecurityResourceId(node.resourceId),
+        ),
+      );
     const mitigatedRelevant = affectedRelevant.filter((cve) =>
-      cve.recommendedDefensePrimitives.some((primitive) => resourceIds.has(primitive)),
+      nodesForCve(cve).some((node) => cveOnPathVerdict(cve.id, node).passed),
     );
-    const unmitigated = affectedRelevant.filter(
-      (cve) => !cve.recommendedDefensePrimitives.some((primitive) => resourceIds.has(primitive)),
-    );
-    const controlPresent = STRIDE_DEFENSES[category].some((primitive) => resourceIds.has(primitive));
+    const unmitigated = affectedRelevant.filter((cve) => !mitigatedRelevant.includes(cve));
+    const controlVerdict = checkPathDefense({
+      topology: attackTopology,
+      defenseResourceIds: STRIDE_DEFENSES[category].map(canonicalSecurityResourceId),
+      label: `STRIDE ${category} control`,
+    });
+    const controlPresent = controlVerdict.passed;
 
     let status: StrideStatus;
     if (unmitigated.length > 0) status = "exposed";
@@ -912,16 +1231,16 @@ export function auditCanvasSecurityArchitecture(
     if (affectedRelevant.length === 0) {
       pieces.push(
         controlPresent
-          ? `No feed CVE currently targets an affected primitive, and ${primitiveLabel(
-              STRIDE_DEFENSES[category].find((primitive) => resourceIds.has(primitive)) ?? "",
-            )} is already present.`
-          : "No feed CVE currently targets an affected primitive, but no category control is present to verify the assumption.",
+          ? `No feed CVE currently targets an affected primitive, but ${primitiveLabel(
+              controlVerdict.effectiveDefenseId ?? "",
+            )} is on the directed path before the deepest hop.`
+          : "No feed CVE currently targets an affected primitive, and no category control lies on the directed path to verify the assumption.",
       );
     } else {
       pieces.push(
         `${mitigatedRelevant.length} of ${affectedRelevant.length} in-scope CVE${
           affectedRelevant.length === 1 ? "" : "s"
-        } have a recommended defense on the canvas.`,
+        } have an on-path defense before the affected hop.`,
       );
       if (unmitigated.length > 0) {
         pieces.push(

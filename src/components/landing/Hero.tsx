@@ -2,106 +2,93 @@
 
 import { ArrowRight } from "@/components/ui/icons";
 import {
-  AnimatedBeam,
   MagneticLink,
   ScrollReveal,
   SpotlightGrid,
-  TextReveal,
 } from "@/components/ui/interactive";
 import { HeroCanvasLoader } from "./HeroCanvasLoader";
 import { ResumePill } from "./ResumePill";
 
-const HEADLINE =
-  "Learn system design by breaking a small architecture, inspecting its SLOs, and applying the fix that brings it back.";
-
+/**
+ * The masthead: one claim, one action, one live figure. The headline is set in
+ * the display serif and the second line carries the italic accent; everything
+ * else stays in the working sans / mono register.
+ */
 export function Hero() {
   return (
     <section className="relative overflow-hidden border-b border-line/60">
-      <SpotlightGrid grid="dot" color="rgb(var(--accent) / 0.13)" radius={420} className="opacity-70" />
+      <SpotlightGrid grid="dot" color="rgb(var(--accent) / 0.1)" radius={460} className="opacity-60" />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -left-40 top-24 h-72 w-72 rounded-full bg-brass/[0.06] blur-3xl"
+        className="pointer-events-none absolute -left-48 top-16 h-80 w-80 rounded-full bg-brass/[0.05] blur-3xl"
       />
 
-      <div className="section-container relative grid items-center gap-12 py-16 md:py-24 lg:grid-cols-12 lg:gap-14 lg:py-28">
-        <div className="lg:col-span-6">
+      <div className="section-container relative grid gap-14 py-16 md:py-20 lg:grid-cols-12 lg:items-start lg:gap-10 lg:py-16">
+        <div className="min-w-0 lg:col-span-5">
           <ScrollReveal y={12} blur={0} duration={0.5}>
-            <span className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.22em] text-brass">
-              <span className="h-px w-6 bg-brass/70" aria-hidden="true" />
-              A quiet place to learn systems
-            </span>
+            <span className="kicker">A quiet place to learn systems</span>
           </ScrollReveal>
 
-          <TextReveal
-            as="h1"
-            text={HEADLINE}
-            className="mt-6 max-w-2xl text-balance text-4xl font-medium leading-[1.08] tracking-tight text-content sm:text-5xl lg:text-[3.25rem]"
-            mode="word"
-            stagger={0.045}
-            duration={0.65}
-          />
+          <h1 className="mt-7 font-display text-[clamp(2rem,3.4vw,2.5rem)] font-medium leading-[1.02] tracking-[-0.03em] text-content">
+            <span className="block animate-fade-in-up">Learn system design</span>
+            <span className="block animate-fade-in-up italic text-brass [animation-delay:120ms]">
+              by running it<span className="not-italic text-content">.</span>
+            </span>
+          </h1>
 
           <ScrollReveal delay={0.22} y={18}>
             <p className="mt-6 max-w-xl text-pretty text-[15px] leading-relaxed text-content-secondary">
-              Free in your browser, no account. Every lesson is a system you can touch: break it, inspect the evidence, apply one fix, and watch it stabilize.
+              Break a small architecture, inspect its SLOs, and apply the one fix that brings it back.
+              Every lesson is a system you can touch.
             </p>
           </ScrollReveal>
 
           <ScrollReveal delay={0.32} y={18}>
-            <div className="mt-9 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+            <div className="mt-9 flex flex-col items-start gap-4 sm:flex-row sm:items-center">
               <MagneticLink
                 href="/paths/foundations/single-server"
-                className="group relative inline-flex items-center gap-2 overflow-hidden rounded-full bg-brass px-5 py-2.5 text-[13px] font-semibold text-ink shadow-[0_14px_32px_-18px_rgb(var(--accent)/0.9)] transition-colors hover:bg-brass-bright"
+                className="group inline-flex items-center gap-3 bg-brass px-5 py-3 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-ink transition-colors hover:bg-brass-bright"
               >
-                <span className="relative z-10 inline-flex items-center gap-2">
-                  Start the learning path
-                  <ArrowRight size={15} className="transition-transform duration-300 group-hover:translate-x-1" />
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="absolute inset-0 -translate-x-full bg-brass-sheen transition-transform duration-700 ease-out group-hover:translate-x-full"
-                />
+                <span aria-hidden="true" className="text-ink/55">01</span>
+                Start the learning path
+                <ArrowRight size={14} className="transition-transform duration-300 group-hover:translate-x-1" />
               </MagneticLink>
               <MagneticLink
                 href="/labs"
-                className="group inline-flex items-center gap-2 rounded-full border border-line-strong bg-app-raised/30 px-5 py-2.5 text-[13px] font-medium text-content-secondary transition-colors hover:border-brass/60 hover:text-content"
+                className="group inline-flex items-center gap-2 border-b border-line-strong px-1 py-2.5 font-mono text-[10.5px] uppercase tracking-[0.16em] text-content-secondary transition-colors hover:border-brass hover:text-content"
               >
                 Open the interactive lab
-                <ArrowRight size={14} className="transition-transform duration-300 group-hover:translate-x-1" />
+                <ArrowRight size={13} className="transition-transform duration-300 group-hover:translate-x-1" />
               </MagneticLink>
             </div>
           </ScrollReveal>
 
-          <div className="mt-5 min-h-[30px]">
+          <div className="mt-6 min-h-[30px]">
             <ResumePill />
           </div>
         </div>
 
-        <div className="relative lg:col-span-6">
-          <ScrollReveal y={28} delay={0.12} duration={0.8}>
-            <div className="group/canvas relative rounded-2xl p-px">
-              {/* Aceternity-style moving border, drawn locally with a conic sweep. */}
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl opacity-40 transition-opacity duration-500 group-hover/canvas:opacity-100"
-              >
-                <span className="absolute left-1/2 top-1/2 h-[190%] w-[190%] -translate-x-1/2 -translate-y-1/2 animate-[spin_9s_linear_infinite] bg-[conic-gradient(from_0deg,transparent_0deg,rgb(var(--accent)/0.5)_52deg,transparent_110deg,transparent_196deg,rgb(var(--accent-bright)/0.42)_248deg,transparent_312deg)]" />
-              </span>
-              <span aria-hidden="true" className="pointer-events-none absolute inset-px rounded-2xl bg-ink" />
-              <div className="relative">
+        <div className="relative min-w-0 lg:col-span-7">
+          <ScrollReveal y={24} delay={0.12} duration={0.8}>
+            <figure className="hero-figure">
+              <div className="flex items-baseline justify-between gap-4 border-b border-line/70 pb-2 font-mono text-[9px] uppercase tracking-[0.2em] text-content-tertiary">
+                <span className="text-brass">Fig. 01</span>
+                <span>A small architecture, under load</span>
+              </div>
+
+              <div className="plate mt-3 p-2">
                 <HeroCanvasLoader />
               </div>
-            </div>
+
+              <figcaption className="mt-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[9px] uppercase tracking-[0.18em] text-content-tertiary">
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-1.5 w-1.5 rounded-full bg-healthy" aria-hidden="true" />
+                  Live model
+                </span>
+                <span>Break · inspect · repair</span>
+              </figcaption>
+            </figure>
           </ScrollReveal>
-          <div className="mt-4 h-6" aria-hidden="true">
-            <AnimatedBeam
-              path="M 0 10 C 180 10 300 10 580 10"
-              viewBox="0 0 580 20"
-              duration={3.2}
-              color="rgb(var(--accent))"
-              className="h-6 w-full opacity-60"
-            />
-          </div>
         </div>
       </div>
     </section>

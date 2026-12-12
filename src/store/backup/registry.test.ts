@@ -81,7 +81,7 @@ describe("per-key semantic validators", () => {
     expect(validateStorageValue("syscraft.play.scores", JSON.stringify({}))).toBe(true);
     expect(validateStorageValue("syscraft.practice.settings", JSON.stringify({ dailyCap: 20, catchUpMode: false }))).toBe(true);
     expect(validateStorageValue(LEARNER_STORAGE_KEY, JSON.stringify(emptyLearnerState()))).toBe(true);
-    expect(validateStorageValue("syscraft.future.preference", "opaque-string")).toBe(true);
+    expect(validateStorageValue("syscraft.future.preference", "opaque-string")).toBe(false);
   });
 
   it("rejects malformed prediction records before any mutation", () => {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createInitialEngineState, stepSimulationTick } from "@/engine/simulationCore";
 import {
   classifyDrop,
+  generateFrameTelemetry,
   generatePacketEvents,
   generateTraceBatch,
   generateTraceWaterfall,
@@ -135,12 +136,13 @@ describe("deterministic traces and packet events", () => {
       snapshot,
       sessionId: "frame-session",
       topologyRevision: "topo-1",
+      topology: CROSS_REGION,
       chaos: CHAOS,
       engineState: createInitialEngineState(),
     });
-    expect(packetsForFrame(frame, CROSS_REGION)).toEqual(packetsForFrame(frame, CROSS_REGION));
-    expect(traceForFrame(frame, CROSS_REGION)).toEqual(traceForFrame(frame, CROSS_REGION));
-    expect(traceForFrame(frame, CROSS_REGION)?.sessionId).toBe("frame-session");
+    expect(packetsForFrame(frame)).toEqual(packetsForFrame(frame));
+    expect(traceForFrame(frame)).toEqual(traceForFrame(frame));
+    expect(traceForFrame(frame)?.sessionId).toBe("frame-session");
   });
 });
 
@@ -158,7 +160,7 @@ describe("status and drop reason classification", () => {
       status: "timeout", httpStatus: 504, reason: "timeout",
     });
     expect(classifyDrop({ ...base, chaos: { ...CHAOS, kind: "packet_loss" } })).toMatchObject({
-      status: "unavailable", httpStatus: 503, reason: "dependency_down",
+      status: "unavailable", httpStatus: 503, reason: "packet_loss",
     });
     expect(classifyDrop(base)).toMatchObject({ status: "unavailable", httpStatus: 503, reason: "overload" });
   });
@@ -180,5 +182,81 @@ describe("status and drop reason classification", () => {
     expect(trace.totalDurationMs).toBe(0);
     expect(Number.isFinite(trace.totalDurationMs)).toBe(true);
     expect(trace.traceId).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it("breaks span duration into explicit queue and service time", () => {
+    const snapshot = snapshotFor();
+    snapshot.nodes.gw = {
+      ...snapshot.nodes.gw!,
+      p50Ms: 30,
+      serviceMs: 20,
+      queueMs: 10,
+    };
+    const trace = generateTraceWaterfall(snapshot, CROSS_REGION, { sessionId: "breakdown" });
+    expect(trace.spans[0]).toMatchObject({ serviceMs: 20, queueMs: 10, durationMs: 30 });
+    expect(trace.spans[0]?.attributes["syscraft.queue_ms"]).toBe("10");
+    expect(trace.spans[0]?.attributes["syscraft.service_ms"]).toBe("20");
+  });
+
+  it("includes root service in packet emission and complete timeline offsets", () => {
+    const snapshot = snapshotFor();
+    const trace = generateTraceWaterfall(snapshot, CROSS_REGION, { sessionId: "offsets" });
+    const packets = generatePacketEvents(snapshot, CROSS_REGION, { sessionId: "offsets" });
+    const root = trace.spans[0]!;
+    const target = trace.spans[1]!;
+    const packet = packets.find((candidate) => candidate.spanId === target.spanId);
+    expect(target.startTimeMs).toBeCloseTo(root.durationMs + target.networkLatencyMs);
+    expect(packet?.emittedAtMs).toBe(target.startTimeMs);
+    expect(trace.spans[0]?.startTimeMs).toBe(0);
+    expect(trace.totalDurationMs).toBeGreaterThan(packet?.emittedAtMs ?? 0);
+  });
+
+  it("uses one circuit-aware outcome for both the trace span and packet", () => {
+    const snapshot = snapshotFor();
+    const sampled = generateFrameTelemetry(snapshot, CROSS_REGION, {
+      sessionId: "circuit",
+      chaos: CHAOS,
+      circuits: {
+        e1: { state: "open", consecutiveErrorTicks: 0, openTicks: 10, halfOpenCalmTicks: 0 },
+      },
+    });
+    const packet = sampled.packets.find((candidate) => candidate.edgeId === "e1");
+    const span = sampled.trace.spans.find((candidate) => candidate.spanId === packet?.spanId);
+    expect(packet).toMatchObject({ status: "unavailable", httpStatus: 503, dropReason: "circuit_open" });
+    expect(span).toMatchObject({ status: "error", httpStatus: 503 });
+    expect(span?.attributes["syscraft.circuit_state"]).toBe("open");
+    expect(span?.attributes["syscraft.drop_reason"]).toBe(packet?.dropReason);
+  });
+
+  it("replays packet-loss evidence from frame chaos instead of current defaults", () => {
+    const snapshot = snapshotFor();
+    snapshot.nodes.svc = { ...snapshot.nodes.svc!, errorRate: 0.5 };
+    const chaos: ChaosState = { ...CHAOS, active: true, kind: "packet_loss", targetNodeIds: ["svc"] };
+    const circuits = {
+      e1: { state: "closed" as const, consecutiveErrorTicks: 0, openTicks: 0, halfOpenCalmTicks: 0 },
+      e2: { state: "closed" as const, consecutiveErrorTicks: 0, openTicks: 0, halfOpenCalmTicks: 0 },
+    };
+    const expected = generatePacketEvents(snapshot, CROSS_REGION, { sessionId: "replay-chaos", chaos, circuits });
+    const frame = frameFromSnapshot({
+      snapshot,
+      sessionId: "replay-chaos",
+      topologyRevision: "topo-chaos",
+      topology: CROSS_REGION,
+      chaos,
+      circuits,
+      packets: expected,
+    });
+    const regenerated = frameFromSnapshot({
+      snapshot,
+      sessionId: "replay-chaos",
+      topologyRevision: "topo-chaos",
+      topology: CROSS_REGION,
+      chaos,
+      circuits,
+    });
+    expect(packetsForFrame(frame)).toEqual(expected);
+    expect(packetsForFrame(regenerated)).toEqual(expected);
+    expect(packetsForFrame(frame).some((packet) => packet.dropReason === "packet_loss")).toBe(true);
+    expect(packetsForFrame(frame).every((packet) => packet.attributes["syscraft.chaos_kind"] === "packet_loss")).toBe(true);
   });
 });

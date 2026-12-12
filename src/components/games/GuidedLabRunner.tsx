@@ -1,21 +1,25 @@
 'use client';
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Award, ChevronRight, FlaskConical, X } from "@/components/ui/icons";
 import { GUIDED_LABS } from "@/data/guidedLabs";
-import { SEED_RESOURCES } from "@/data/seedResources";
-import type { GradingRule } from "@/types/challenges";
+import {
+  gradeLabStage,
+  type LabEvidence,
+  type LabGradingContext,
+} from "@/engine/labGrading";
+import type { GuidedLab, GradingRule, LabStage } from "@/types/challenges";
+import type { ChaosKind } from "@/types/simulation";
 import { useCanvasStore } from "@/store/useCanvasStore";
 import { useLearningStore } from "@/store/useLearningStore";
-import { simSnapshotRef } from "@/store/useSimStore";
+import { simSnapshotRef, useSimStore } from "@/store/useSimStore";
 import { Markdown } from "../Markdown";
 
 /**
- * Step-by-step interactive lab engine over all 16 real-world systems.
- * Topology stages are graded live against the canvas (required primitives,
- * node count, multi-AZ, simulated p99 / error / cost SLOs); brief, BoE, API,
- * data-model, and chaos stages complete via guided self-check. Scores persist
- * to the learning store per lab.
+ * Step-by-step interactive lab engine over all real-world systems.
+ * Topology, chaos, and review stages are graded live against measured load,
+ * telemetry evidence, and a sustained SLO window — never primitive presence
+ * alone. Brief, BoE, API, and data-model stages complete via guided self-check.
  */
 
 interface GuidedLabRunnerProps {
@@ -29,54 +33,97 @@ export interface RuleVerdict {
   detail: string;
 }
 
-const seedById = new Map(SEED_RESOURCES.map((r) => [r.id, r]));
-
-export function gradeRules(ruleSet: GradingRule[]): { verdicts: RuleVerdict[]; score: number } {
+/** Component adapter: store state in, pure grading core out. */
+export function gradeRules(
+  ruleSet: GradingRule[],
+  overrides: Partial<LabGradingContext> & { lab?: GuidedLab } = {},
+): { verdicts: RuleVerdict[]; score: number } {
   const { nodes } = useCanvasStore.getState();
-  const snapshot = simSnapshotRef.current;
-  const resourceIds = new Set(nodes.map((n) => String(n.data.resourceId)));
-  const verdicts: RuleVerdict[] = ruleSet.map((rule) => {
-    const failures: string[] = [];
-    for (const required of rule.requiredResourceIds) {
-      if (!resourceIds.has(required)) failures.push(`missing ${required}`);
+  const sim = useSimStore.getState();
+  const evidence: LabEvidence = { snapshot: simSnapshotRef.current, history: sim.history };
+  const lab =
+    overrides.lab ??
+    GUIDED_LABS.find((entry) =>
+      entry.stages.some((stage) =>
+        stage.gradingRules.some((rule) => ruleSet.some((candidate) => candidate.id === rule.id)),
+      ),
+    ) ??
+    GUIDED_LABS[0];
+  const multiAzById: Record<string, boolean> = {};
+  for (const node of nodes) {
+    const data = node.data as { overrides?: { multiAz?: boolean } };
+    if (typeof data.overrides?.multiAz === "boolean") {
+      multiAzById[node.id] = data.overrides.multiAz;
     }
-    if (nodes.length < rule.minNodeCount) {
-      failures.push(`needs ${rule.minNodeCount} nodes (has ${nodes.length})`);
+  }
+  const result = gradeLabStage(
+    ruleSet,
+    { nodes: nodes.map((node) => ({ id: node.id, resourceId: String(node.data.resourceId ?? "") })) },
+    evidence,
+    {
+      targetRps: lab?.targetRps ?? 1000,
+      sloP99Ms: lab?.sloP99Ms ?? 300,
+      budgetUsdPerHour: lab?.budgetUsdPerHour ?? 50,
+      chaosMultiplier: lab?.chaosMultiplier ?? 1,
+      chaosDurationSeconds: lab?.chaosDurationSeconds ?? 180,
+      policy: lab?.gradingPolicy,
+      multiAzById,
+      ...overrides,
+    },
+  );
+  return {
+    verdicts: result.verdicts.map(({ rule, passed, detail }) => ({ rule, passed, detail })),
+    score: result.score,
+  };
+}
+
+/**
+ * Injects the lab's configured chaos for its configured duration. The timer and
+ * the chaos ownership flag are cleaned up explicitly on unmount/close so a
+ * scenario can never leave chaos active after the learner leaves the lab.
+ */
+export function useLabChaos(lab: GuidedLab | undefined, stage: LabStage | undefined) {
+  const owned = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stop = useCallback(() => {
+    if (timer.current !== null) {
+      clearTimeout(timer.current);
+      timer.current = null;
     }
-    if (rule.requiresMultiAz) {
-      const singleAz = nodes.filter((n) => {
-        const seed = seedById.get(String(n.data.resourceId));
-        return !((n.data.overrides?.multiAz) ?? seed?.defaults.multiAz ?? false);
-      });
-      if (singleAz.length > 0) failures.push(`${singleAz.length} node(s) not multi-AZ`);
+    if (owned.current) {
+      useSimStore.getState().clearChaos();
+      owned.current = false;
     }
-    if (rule.maxP99Ms !== null && rule.maxP99Ms !== undefined) {
-      if (!snapshot) failures.push("run the simulation to measure p99");
-      else if (snapshot.globalP99Ms > rule.maxP99Ms) {
-        failures.push(`p99 ${snapshot.globalP99Ms.toFixed(0)}ms > budget ${rule.maxP99Ms}ms`);
-      }
+  }, []);
+
+  useEffect(() => stop, [stop]);
+
+  const inject = useCallback(() => {
+    if (!lab || !stage) return;
+    stop();
+    const sim = useSimStore.getState();
+    if (!sim.running) {
+      sim.startSimulation(() => useCanvasStore.getState().toGraphTopology());
+    } else {
+      sim.syncTopology();
     }
-    if (rule.maxErrorRate !== null && rule.maxErrorRate !== undefined) {
-      if (!snapshot) failures.push("run the simulation to measure errors");
-      else if (snapshot.globalErrorRate > rule.maxErrorRate) {
-        failures.push(`error ${(snapshot.globalErrorRate * 100).toFixed(2)}% > ${(rule.maxErrorRate * 100).toFixed(2)}%`);
-      }
-    }
-    if (rule.maxCostPerHourUsd !== null && rule.maxCostPerHourUsd !== undefined) {
-      if (!snapshot) failures.push("run the simulation to price the topology");
-      else if (snapshot.totalCostPerHourUsd > rule.maxCostPerHourUsd) {
-        failures.push(`$${snapshot.totalCostPerHourUsd.toFixed(2)}/h > $${rule.maxCostPerHourUsd}/h`);
-      }
-    }
-    return {
-      rule,
-      passed: failures.length === 0,
-      detail: failures.length === 0 ? `+${rule.points} pts — ${rule.description}` : failures.join("; "),
-    };
-  });
-  const total = ruleSet.reduce((s, r) => s + r.points, 0);
-  const earned = verdicts.filter((v) => v.passed).reduce((s, v) => s + v.rule.points, 0);
-  return { verdicts, score: total > 0 ? Math.round((earned / total) * 100) : 100 };
+    const multiplier = lab.chaosMultiplier;
+    const kind: ChaosKind = stage.kind === "chaos" ? "cache_flush" : "latency_spike";
+    sim.setChaos({
+      active: true,
+      kind,
+      capacityPenalty: Math.min(0.99, 0.3 * multiplier),
+      latencyPenaltyMs: 120 * multiplier,
+      targetNodeIds: [],
+      targetRegion: null,
+      startedAtTick: sim.tick,
+    });
+    owned.current = true;
+    timer.current = setTimeout(stop, Math.max(1000, lab.chaosDurationSeconds * 1000));
+  }, [lab, stage, stop]);
+
+  return { inject, stop };
 }
 
 export function GuidedLabRunner({ open, onClose }: GuidedLabRunnerProps) {
@@ -88,10 +135,15 @@ export function GuidedLabRunner({ open, onClose }: GuidedLabRunnerProps) {
   const [nonce, setNonce] = useState(0);
   const stageIndex = Math.min(labProgress?.currentStage ?? 0, (lab?.stages.length ?? 1) - 1);
   const stage = lab?.stages[stageIndex];
+  const { inject, stop } = useLabChaos(lab, stage);
   const grading = useMemo(() => {
     void nonce; // Re-grade trigger after canvas edits.
-    return gradeRules(stage?.gradingRules ?? []);
-  }, [stage, nonce]);
+    return gradeRules(stage?.gradingRules ?? [], { lab, stageKind: stage?.kind });
+  }, [stage, nonce, lab]);
+
+  useEffect(() => {
+    if (!open) stop();
+  }, [open, stop]);
 
   if (!open || !lab || !stage) return null;
 
@@ -121,6 +173,9 @@ export function GuidedLabRunner({ open, onClose }: GuidedLabRunnerProps) {
           </select>
           <span className="hidden text-[11px] text-zinc-500 md:inline">
             target {lab.targetRps.toLocaleString("en-US")} RPS · p99 ≤ {lab.sloP99Ms}ms · ${lab.budgetUsdPerHour}/h
+          </span>
+          <span className="hidden rounded bg-sky-400/10 px-1.5 py-0.5 text-[11px] font-semibold text-sky-200 lg:inline">
+            chaos ×{lab.chaosMultiplier} · {lab.chaosDurationSeconds}s
           </span>
           {labProgress && labProgress.bestScore > 0 && (
             <span className="flex items-center gap-1 rounded bg-amber-300/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-200">
@@ -156,6 +211,25 @@ export function GuidedLabRunner({ open, onClose }: GuidedLabRunnerProps) {
           </div>
 
           <Markdown source={stage.instructionsMarkdown} />
+
+          {stage.kind === "chaos" && (
+            <div className="rounded-md border border-amber-400/30 bg-amber-500/10 p-2.5">
+              <p className="text-xs font-semibold text-amber-200">
+                Chaos profile: multiplier ×{lab.chaosMultiplier} for {lab.chaosDurationSeconds} seconds — exactly
+                this lab’s configured values. Prove a breach, mitigate, then show a recovered sample at target
+                load; a calm steady state alone will not pass.
+              </p>
+              <button
+                onClick={inject}
+                className="mt-2 rounded border border-amber-300/50 px-2 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-400/15"
+              >
+                Inject configured chaos
+              </button>
+              <button onClick={stop} className="ml-2 rounded border border-zinc-600 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800">
+                Stop chaos
+              </button>
+            </div>
+          )}
 
           {stage.hints.length > 0 && (
             <details className="rounded-md border border-zinc-800 bg-zinc-900/60 px-2.5 py-2">

@@ -14,14 +14,21 @@
 
 import { isLearnerState, LEARNER_STORAGE_KEY } from "@/learning/platform/types";
 import {
+  CANVAS_PERSIST_VERSION,
+  decodeAndSanitizeScene,
+  sanitizePersistedCanvas,
+} from "@/store/canvasPersistence";
+import {
   BYOK_STORAGE_KEY,
   BRIDGE_ENABLED_STORAGE_KEY,
   BRIDGE_TOKEN_STORAGE_KEY,
   MAX_BACKUP_STORAGE_VALUE_BYTES,
   SYSCRAFT_CANVAS_STORAGE_PREFIX,
   SYSCRAFT_DB_NAME,
+  SYSCRAFT_TABLE_NAMES,
   isSecretStorageKey,
   isSysCraftOwnedStorageKey,
+  type SysCraftTableName,
 } from "./schema";
 
 /* -------------------------------------------------------------------------- */
@@ -62,6 +69,160 @@ export const WEBLLM_OPFS_ROOT = "tvmjs-opfs-store";
 /** The only Cache API namespace the offline app shell may delete on activate. */
 export const SHELL_CACHE_NAME = "syscraft-shell-v1";
 export const SHELL_CACHE_PREFIX = "syscraft-shell-";
+
+/* -------------------------------------------------------------------------- */
+/* Migration / deletion tombstones                                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Absence is not evidence that a key or row was never migrated: it may have
+ * been deliberately deleted. This single control record is written when a
+ * current key, Dexie row, or database is removed and is consulted by every
+ * legacy-recovery path (including the learner-storage rebrand migration).
+ * It is deliberately preserved by a wipe — it contains key names, not data.
+ */
+export const MIGRATION_TOMBSTONE_KEY = "syscraft.migration.tombstones.v1";
+
+const MAX_TOMBSTONE_KEYS = 5_000;
+
+export interface MigrationTombstones {
+  version: 1;
+  localStorageKeys: string[];
+  databaseKeys: Partial<Record<SysCraftTableName, string[]>>;
+  databaseNames: string[];
+}
+
+export function emptyMigrationTombstones(): MigrationTombstones {
+  return { version: 1, localStorageKeys: [], databaseKeys: {}, databaseNames: [] };
+}
+
+function browserStorage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function boundedKeyList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || entry.length === 0 || entry.length > 256) continue;
+    if (!out.includes(entry)) out.push(entry);
+    if (out.length >= MAX_TOMBSTONE_KEYS) break;
+  }
+  return out;
+}
+
+/** Parse the tombstone record defensively; malformed content means "none". */
+export function parseMigrationTombstones(raw: string | null): MigrationTombstones {
+  const empty = emptyMigrationTombstones();
+  if (!raw || raw.length > MAX_BACKUP_STORAGE_VALUE_BYTES) return empty;
+  const parsed = parseStoredJson(raw);
+  if (!parsed.ok || !isRecord(parsed.value) || parsed.value.version !== 1) return empty;
+  const databaseKeys: Partial<Record<SysCraftTableName, string[]>> = {};
+  const rawTables = isRecord(parsed.value.databaseKeys) ? parsed.value.databaseKeys : {};
+  for (const table of SYSCRAFT_TABLE_NAMES) {
+    const keys = boundedKeyList(rawTables[table]);
+    if (keys.length > 0) databaseKeys[table] = keys;
+  }
+  return {
+    version: 1,
+    localStorageKeys: boundedKeyList(parsed.value.localStorageKeys),
+    databaseKeys,
+    databaseNames: boundedKeyList(parsed.value.databaseNames),
+  };
+}
+
+export function readMigrationTombstones(storage: Storage | null = browserStorage()): MigrationTombstones {
+  if (!storage) return emptyMigrationTombstones();
+  try {
+    return parseMigrationTombstones(storage.getItem(MIGRATION_TOMBSTONE_KEY));
+  } catch {
+    return emptyMigrationTombstones();
+  }
+}
+
+/** Merge new tombstones into the record; never loses previously recorded keys. */
+export function writeMigrationTombstones(
+  storage: Storage | null,
+  additions: Partial<Omit<MigrationTombstones, "version">>,
+): boolean {
+  if (!storage) return false;
+  try {
+    const current = readMigrationTombstones(storage);
+    const merge = (existing: string[], added: string[] | undefined): string[] => {
+      const next = new Set(existing);
+      for (const key of added ?? []) {
+        if (typeof key === "string" && key.length > 0 && key.length <= 256) next.add(key);
+      }
+      return [...next].slice(0, MAX_TOMBSTONE_KEYS);
+    };
+    const databaseKeys: Partial<Record<SysCraftTableName, string[]>> = { ...current.databaseKeys };
+    for (const table of SYSCRAFT_TABLE_NAMES) {
+      const merged = merge(current.databaseKeys[table] ?? [], additions.databaseKeys?.[table]);
+      if (merged.length > 0) databaseKeys[table] = merged;
+    }
+    const updated: MigrationTombstones = {
+      version: 1,
+      localStorageKeys: merge(current.localStorageKeys, additions.localStorageKeys),
+      databaseKeys,
+      databaseNames: merge(current.databaseNames, additions.databaseNames),
+    };
+    storage.setItem(MIGRATION_TOMBSTONE_KEY, JSON.stringify(updated));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function markLocalStorageDeleted(storage: Storage | null, keys: Iterable<string>): boolean {
+  return writeMigrationTombstones(storage, { localStorageKeys: [...keys] });
+}
+
+export function markDatabaseRowsDeleted(
+  storage: Storage | null,
+  table: SysCraftTableName,
+  keys: Iterable<string>,
+): boolean {
+  return writeMigrationTombstones(storage, { databaseKeys: { [table]: [...keys] } });
+}
+
+export function markDatabasesDeleted(storage: Storage | null, names: Iterable<string>): boolean {
+  return writeMigrationTombstones(storage, { databaseNames: [...names] });
+}
+
+export function isLocalStorageTombstoned(key: string, storage: Storage | null = browserStorage()): boolean {
+  return readMigrationTombstones(storage).localStorageKeys.includes(key);
+}
+
+export function isDatabaseRowTombstoned(
+  table: SysCraftTableName,
+  key: string,
+  storage: Storage | null = browserStorage(),
+): boolean {
+  return (readMigrationTombstones(storage).databaseKeys[table] ?? []).includes(key);
+}
+
+export function isDatabaseTombstoned(name: string, storage: Storage | null = browserStorage()): boolean {
+  return readMigrationTombstones(storage).databaseNames.includes(name);
+}
+
+const TABLE_PRIMARY_KEY: Record<SysCraftTableName, string> = {
+  blueprints: "id",
+  customResources: "id",
+  fsrsCards: "cardId",
+  labProgress: "labId",
+  simRecordings: "id",
+};
+
+/** Primary key of a backed-up row, used for row-level tombstones. */
+export function databaseRowKey(table: SysCraftTableName, row: unknown): string | null {
+  if (!isRecord(row)) return null;
+  const value = row[TABLE_PRIMARY_KEY[table]];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
 
 /* -------------------------------------------------------------------------- */
 /* Predicates                                                                 */
@@ -146,6 +307,11 @@ function utf8ByteLength(value: string): number {
 const TRIAGE_CHOICES = new Set(["beginner", "interview", "ai-llm", "security"]);
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+// Mirrors the exported enums in store/useCanvasPrefsStore.ts (read-only here).
+const GRID_STYLES = new Set(["dots", "lines", "cross"]);
+const EDGE_ROUTINGS = new Set(["smoothstep", "bezier", "straight"]);
+const ACCENT_THEMES = new Set(["brass", "copper", "sage", "slate", "plum", "teal"]);
+const SNAP_SIZES = new Set([8, 16, 24, 32]);
 
 function isPredictionMap(value: unknown): boolean {
   if (!isRecord(value)) return false;
@@ -211,7 +377,9 @@ function isPracticeHistory(value: unknown): boolean {
 
 function isPracticeSettings(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  if (value.dailyCap !== undefined && (!isFiniteNumber(value.dailyCap) || value.dailyCap < 0)) return false;
+  if (value.dailyCap !== undefined && (!isNonNegativeInteger(value.dailyCap) || value.dailyCap < 5 || value.dailyCap > 200)) {
+    return false;
+  }
   if (value.catchUpMode !== undefined && typeof value.catchUpMode !== "boolean") return false;
   return true;
 }
@@ -268,13 +436,39 @@ function isCanvasPrefs(value: unknown): boolean {
   for (const field of booleans) {
     if (value[field] !== undefined && typeof value[field] !== "boolean") return false;
   }
-  for (const field of ["particleDensity", "snapGridSize"]) {
-    if (value[field] !== undefined && !isFiniteNumber(value[field])) return false;
+  if (
+    value.particleDensity !== undefined &&
+    (!isFiniteNumber(value.particleDensity) || value.particleDensity < 0.25 || value.particleDensity > 2)
+  ) {
+    return false;
   }
-  for (const field of ["gridStyle", "edgeStyle", "theme"]) {
-    if (value[field] !== undefined && !isBoundedString(value[field], 64)) return false;
+  if (value.snapGridSize !== undefined && (!isFiniteNumber(value.snapGridSize) || !SNAP_SIZES.has(value.snapGridSize))) {
+    return false;
+  }
+  if (value.gridStyle !== undefined && (typeof value.gridStyle !== "string" || !GRID_STYLES.has(value.gridStyle))) {
+    return false;
+  }
+  if (value.edgeStyle !== undefined && (typeof value.edgeStyle !== "string" || !EDGE_ROUTINGS.has(value.edgeStyle))) {
+    return false;
+  }
+  if (value.theme !== undefined && (typeof value.theme !== "string" || !ACCENT_THEMES.has(value.theme))) {
+    return false;
   }
   return true;
+}
+
+function isMigrationTombstones(value: unknown): boolean {
+  if (!isRecord(value) || value.version !== 1) return false;
+  const keys = boundedKeyList(value.localStorageKeys);
+  if (keys.length !== (Array.isArray(value.localStorageKeys) ? value.localStorageKeys.length : -1)) return false;
+  if (!isRecord(value.databaseKeys)) return false;
+  for (const table of SYSCRAFT_TABLE_NAMES) {
+    const entries = value.databaseKeys[table];
+    if (entries === undefined) continue;
+    if (boundedKeyList(entries).length !== (Array.isArray(entries) ? entries.length : -1)) return false;
+  }
+  const databases = boundedKeyList(value.databaseNames);
+  return databases.length === (Array.isArray(value.databaseNames) ? value.databaseNames.length : -1);
 }
 
 function isCanvasPresetList(value: unknown): boolean {
@@ -306,18 +500,14 @@ function isRailWidth(value: string): boolean {
 
 function isCanvasPayload(value: string): boolean {
   if (value.length === 0 || utf8ByteLength(value) > MAX_BACKUP_STORAGE_VALUE_BYTES) return false;
-  const trimmed = value.trim();
-  // Autosaves may be LZ-compressed; those are opaque here and are sanitized
-  // again by the canvas hydration path. Plain JSON scenes are checked deeply.
-  if (!trimmed.startsWith("{")) return true;
-  const parsed = parseStoredJson(trimmed);
-  if (!parsed.ok || !isRecord(parsed.value)) return false;
-  const scene =
-    parsed.value.format === "syscraft.design/1" && isRecord(parsed.value.scene)
-      ? parsed.value.scene
-      : parsed.value;
-  const state = isRecord(scene.state) ? scene.state : scene;
-  return Array.isArray(state.nodes) && Array.isArray(state.edges);
+  // The shared bounded scene codec decompresses, caps expansion, and applies
+  // the full topology sanitizer. Never accept an opaque compressed string.
+  if (decodeAndSanitizeScene(value, CANVAS_PERSIST_VERSION) !== undefined) return true;
+  // Zustand persist wraps the scene as { state, version }; unwrap read-only
+  // and run the same bounded sanitizer on the inner scene.
+  const parsed = parseStoredJson(value.trim());
+  if (!parsed.ok || !isRecord(parsed.value) || !isRecord(parsed.value.state)) return false;
+  return sanitizePersistedCanvas(parsed.value.state) !== undefined;
 }
 
 interface JsonKeyRule {
@@ -343,6 +533,7 @@ const JSON_KEY_RULES: Readonly<Record<string, JsonKeyRule>> = {
   "syscraft.canvas.presets": { label: "canvas preset list", valid: isCanvasPresetList },
   "syscraft.start.steps": { label: "guided start progress", valid: (value) => isStringArray(value, 500) },
   "syscraft.room.config": { label: "room configuration", valid: isRoomConfig },
+  [MIGRATION_TOMBSTONE_KEY]: { label: "migration tombstone record", valid: isMigrationTombstones },
 };
 
 const PLAIN_KEY_RULES: Readonly<Record<string, { label: string; valid: (value: string) => boolean }>> = {
@@ -352,10 +543,19 @@ const PLAIN_KEY_RULES: Readonly<Record<string, { label: string; valid: (value: s
 };
 
 /**
- * Semantic check for one backed-up localStorage value. Unknown owned keys are
- * accepted as bounded strings so future preference keys remain round-trippable;
- * all known records are checked structurally before any mutation happens.
+ * True when an owned key has an explicit semantic validator (or a registered
+ * canvas-autosave prefix). Unregistered keys are never accepted from backups.
  */
+export function isRegisteredStorageKey(key: string): boolean {
+  return (
+    Object.hasOwn(JSON_KEY_RULES, key) ||
+    Object.hasOwn(PLAIN_KEY_RULES, key) ||
+    isCanvasStorageKey(key) ||
+    isSecretStorageKey(key)
+  );
+}
+
+/** Semantic check for one backed-up localStorage value. */
 export function validateStorageValue(key: string, value: string): boolean {
   if (typeof value !== "string" || utf8ByteLength(value) > MAX_BACKUP_STORAGE_VALUE_BYTES) return false;
 
@@ -368,7 +568,7 @@ export function validateStorageValue(key: string, value: string): boolean {
   if (plain) return plain.valid(value);
   if (isCanvasStorageKey(key)) return isCanvasPayload(value);
   if (isSecretStorageKey(key)) return true; // legacy backup compatibility only; never restored
-  return true;
+  return false;
 }
 
 /**
@@ -404,6 +604,9 @@ export function storageValueError(key: string, value: string): string | null {
   }
   if (isCanvasStorageKey(key) && !isCanvasPayload(value)) {
     return `Backup localStorage value for "${key}" is not a valid canvas autosave.`;
+  }
+  if (!isRegisteredStorageKey(key)) {
+    return `Backup contains an unregistered SysCraft key: ${key}`;
   }
   return null;
 }

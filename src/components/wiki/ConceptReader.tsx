@@ -16,7 +16,7 @@ import { ConceptDefinitionCard, CONCEPT_DEFINITION_MAP } from '@/components/wiki
 import { KeyNumberGrid } from '@/components/wiki/KeyNumberGrid';
 import type { EncyclopediaModule, Flashcard } from '@/types/encyclopedia';
 import type { MarkdownHeading } from '@/components/Markdown';
-import { useLearningStore } from '@/store/useLearningStore';
+import { useHydratedLearning, useLearningStore } from '@/store/useLearningStore';
 import { MASTERY_DEPTH_META, type MasteryDepth } from '@/learning/platform/types';
 import { getConceptMasteryContent } from '@/learning/mastery/masteryContent';
 import { useMasteryDepth, useMasteryScrollAnchor } from '@/learning/mastery/useMasteryDepth';
@@ -464,13 +464,15 @@ export function ConceptReader({ module }: { module: EncyclopediaModule }) {
     return line?.replace(/\*\*/g, '').trim() ?? module.summary;
   }, [module.bodyMarkdown, module.summary]);
 
-  // Seed every quiz item into the FSRS deck so the review queue knows these
-  // items exist before the learner finishes grading them.
+  // IndexedDB must hydrate before any card creation, otherwise an in-memory
+  // shell could be persisted over a newer row from another tab.
+  const hydrated = useHydratedLearning();
   useEffect(() => {
+    if (!hydrated) return;
     for (const question of module.quiz) {
       ensureCard(`quiz-${question.id}`, module.id);
     }
-  }, [ensureCard, module.id, module.quiz]);
+  }, [ensureCard, hydrated, module.id, module.quiz]);
 
   const readyCount = module.quiz.length + module.flashcards.length;
 
@@ -614,7 +616,8 @@ export function ConceptReader({ module }: { module: EncyclopediaModule }) {
               </h2>
             </MaskRevealUp>
             <p className="mb-3 text-[12.5px] text-zinc-500">
-              Answer first, then grade recall — your grade schedules this item in the FSRS review queue.
+              Answer first, then grade recall — your grade schedules this item in the FSRS review queue, and a miss
+              also resurfaces the concept through local SM-2 review.
             </p>
             <div className="space-y-3">
               {module.quiz.map((question) => (

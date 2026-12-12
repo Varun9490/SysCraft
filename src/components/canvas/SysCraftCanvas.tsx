@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -47,6 +47,9 @@ function CanvasInner({ className }: { className: string }) {
   const doctorOpen = useCanvasStore((s) => s.doctorOpen);
   const hydrated = useCanvasStore((s) => s.hydrated);
   const running = useSimStore((s) => s.running);
+  // The clock must not resolve resource metadata before custom definitions
+  // finish hydrating, or a custom node caches generic-compute physics (SIM-07).
+  const [resourcesReady, setResourcesReady] = useState(false);
   // Whole-store subscription is fine: prefs change on explicit user action only.
   const prefs = useCanvasPrefsStore();
   const { fitView, setCenter, screenToFlowPosition } = useReactFlow();
@@ -65,8 +68,14 @@ function CanvasInner({ className }: { className: string }) {
 
   useEffect(() => {
     useCanvasPrefsStore.getState().hydratePrefs();
-    void hydrateCustomResourcesFromDb();
+    let alive = true;
+    void hydrateCustomResourcesFromDb().finally(() => {
+      if (!alive) return;
+      useSimStore.getState().setCustomResourcesHydrated(true);
+      setResourcesReady(true);
+    });
     return () => {
+      alive = false;
       useSimStore.getState().stopSimulation();
     };
   }, []);
@@ -75,23 +84,24 @@ function CanvasInner({ className }: { className: string }) {
   // show "Pause" for a simulation with nothing in it. Waiting for `hydrated`
   // avoids racing the persisted-topology restore.
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !resourcesReady) return;
     if (useCanvasStore.getState().nodes.length === 0) return;
-    if (useSimStore.getState().running) return;
+    if (useSimStore.getState().running || useSimStore.getState().started) return;
     useSimStore.getState().startSimulation(() => useCanvasStore.getState().toGraphTopology());
-  }, [hydrated]);
+  }, [hydrated, resourcesReady]);
 
   // Hosts that don't run the workspace rehydrate (e.g. LabWorkspace) never flip
   // `hydrated`; still boot the clock when they mount with a populated canvas.
   useEffect(() => {
+    if (!resourcesReady) return;
     const timer = setTimeout(() => {
       if (useCanvasStore.getState().hydrated) return;
       if (useCanvasStore.getState().nodes.length === 0) return;
-      if (useSimStore.getState().running) return;
+      if (useSimStore.getState().running || useSimStore.getState().started) return;
       useSimStore.getState().startSimulation(() => useCanvasStore.getState().toGraphTopology());
     }, 600);
     return () => clearTimeout(timer);
-  }, []);
+  }, [resourcesReady]);
 
   useEffect(() => {
     useCanvasStore.getState().setEdgeStyle(prefs.edgeStyle);
@@ -121,7 +131,7 @@ function CanvasInner({ className }: { className: string }) {
   // requested primitives on arrival. The drop waits for the persisted
   // topology to be restored first, otherwise the restore would overwrite it.
   useEffect(() => {
-    if (!hydrated || typeof window === "undefined") return;
+    if (!hydrated || !resourcesReady || typeof window === "undefined") return;
     const requested = parseCanvasAddParam(window.location.search);
     if (requested.length === 0) return;
 
@@ -151,7 +161,7 @@ function CanvasInner({ className }: { className: string }) {
     if (!useSimStore.getState().running) {
       useSimStore.getState().startSimulation(() => useCanvasStore.getState().toGraphTopology());
     }
-  }, [hydrated, screenToFlowPosition]);
+  }, [hydrated, resourcesReady, screenToFlowPosition]);
 
   useEffect(() => {
     const timer = setTimeout(() => {

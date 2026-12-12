@@ -916,7 +916,8 @@ export function HeroMiniCanvas() {
         </div>
       </div>
 
-      <div className={layout.shield}>
+      <div className="mt-2 grid gap-2 lg:grid-cols-2">
+        <div className={layout.shield}>
         <span className={layout.shieldLabel} title="Edge shield">Edge shield</span>
         <label className={`${layout.shieldControl} ${controls.attack ? "cursor-pointer text-content-secondary" : "cursor-not-allowed text-content-tertiary"}`}>
           <input
@@ -949,6 +950,7 @@ export function HeroMiniCanvas() {
             </span>
           );
         })}
+        </div>
       </div>
 
       <p className={layout.evidence}>

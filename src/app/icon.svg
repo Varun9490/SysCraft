@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="SysCraft">
+  <rect width="64" height="64" rx="14" fill="#0a0a0b"/>
+  <path d="M40 19c-3-2-12-3-15 2-3 6 7 8 11 10 5 2 6 9 1 12-5 4-14 3-17-1" stroke="#CDA86A" stroke-width="6" fill="none" stroke-linecap="round"/>
+  <circle cx="47" cy="17" r="3" fill="#7dd3fc"/>
+</svg>

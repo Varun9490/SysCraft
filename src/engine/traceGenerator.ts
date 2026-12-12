@@ -2,6 +2,7 @@ import { getOneWayLatencyMs } from "@/data/regionLatency";
 import { MAX_PACKET_EVENTS, MAX_TRACE_SPANS } from "@/types/simulation";
 import type {
   ChaosState,
+  EngineCircuitFrame,
   GraphTopology,
   PacketDropReason,
   PacketEvent,
@@ -12,13 +13,11 @@ import type {
 } from "@/types/simulation";
 
 /**
- * Deterministic OpenTelemetry hop-by-hop waterfall and packet-event synthesizer.
+ * Deterministic synthetic OpenTelemetry waterfalls and packet records.
  *
- * No Math.random: every traceId, spanId and packetId is a hash of
- * (sessionId, tick, topology identity, node/edge, hop index). Error and drop
- * sampling is likewise a hash of the stable identifiers. DVR replay therefore
- * renders bit-for-bit identical waterfalls and packets for the same frame.
- * Inter-region one-way latency is included in span start times and totals.
+ * Trace and packet generation share one path walk and one classified outcome
+ * per hop. No Math.random is used, so worker, fallback and DVR replay produce
+ * identical session/trace/span/HTTP evidence for the same authoritative frame.
  */
 
 export const DEFAULT_MAX_TRACE_SPANS = 12;
@@ -28,8 +27,9 @@ export interface TraceGeneratorOptions {
   maxSpans?: number;
   entryNodeId?: string;
   sessionId?: string;
-  /** Optional chaos context used to explain drop reasons in packets. */
   chaos?: ChaosState;
+  /** Authoritative engine circuits; canvas edge placeholders are only a legacy fallback. */
+  circuits?: Record<string, EngineCircuitFrame>;
   /** Distinguishes multiple synthetic traces sampled from the same tick. */
   salt?: number;
 }
@@ -56,10 +56,15 @@ function hashToUnitInterval(input: string): number {
 }
 
 function topologyIdentity(topology: GraphTopology): string {
-  // Cheap, stable identity: insertion order does not change the sample.
-  const ids = topology.nodes.map((n) => n.id).sort().join(",");
-  const edges = topology.edges.map((e) => e.id).sort().join(",");
-  return `${topology.nodes.length}:${ids}:${edges}`;
+  const nodes = [...topology.nodes]
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((node) => `${node.id}:${node.resourceId}:${node.clientRps}`)
+    .join(",");
+  const edges = [...topology.edges]
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((edge) => `${edge.id}:${edge.source}>${edge.target}:${edge.weight}`)
+    .join(",");
+  return `${topology.scaleFactor ?? 1}:${topology.nodes.length}:${nodes}:${edges}`;
 }
 
 export function traceIdFor(
@@ -123,13 +128,17 @@ function pickEntryNode(snapshot: SimTickSnapshot, topology: GraphTopology, hint?
 
 interface Hop {
   nodeId: string;
+  resourceId: string;
   edgeId: string | null;
   sourceRegion: string;
   targetRegion: string;
   serviceMs: number;
+  queueMs: number;
   networkLatencyMs: number;
   errorRate: number;
+  droppedRps: number;
   p99Ms: number;
+  circuitState: EngineCircuitFrame["state"];
 }
 
 interface PathResult {
@@ -137,21 +146,27 @@ interface PathResult {
   entryId: string | null;
 }
 
-/** Walk the hottest downstream path, annotating each hop with wire latency. */
+function finiteNonNegative(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+/** Walk the hottest downstream path, annotating each hop with explicit timing. */
 function walkHottestPath(
   snapshot: SimTickSnapshot,
   topology: GraphTopology,
-  hint: string | undefined,
+  options: TraceGeneratorOptions,
   maxSpans: number,
 ): PathResult {
-  const entryId = pickEntryNode(snapshot, topology, hint);
+  const entryId = pickEntryNode(snapshot, topology, options.entryNodeId);
   if (!entryId) return { hops: [], entryId: null };
 
   const outgoing = new Map<string, string[]>();
   const regionById = new Map<string, string>();
+  const resourceById = new Map<string, string>();
   for (const node of topology.nodes) {
     outgoing.set(node.id, []);
     regionById.set(node.id, node.region);
+    resourceById.set(node.id, node.resourceId);
   }
   for (const edge of topology.edges) {
     if (outgoing.has(edge.source)) outgoing.get(edge.source)?.push(edge.id);
@@ -170,17 +185,27 @@ function walkHottestPath(
       ? (regionById.get(edgeById.get(incomingEdgeId)?.source ?? "") ?? regionById.get(nodeId) ?? "us-east-1")
       : (regionById.get(nodeId) ?? "us-east-1");
     const targetRegion = regionById.get(nodeId) ?? "us-east-1";
+    const p50 = finiteNonNegative(tele?.p50Ms);
+    const queueMs = finiteNonNegative(tele?.queueMs);
+    const serviceMs = finiteNonNegative(tele?.serviceMs ?? (p50 - queueMs));
+    const edge = incomingEdgeId ? edgeById.get(incomingEdgeId) : undefined;
     hops.push({
       nodeId,
+      resourceId: resourceById.get(nodeId) ?? "unknown",
       edgeId: incomingEdgeId,
       sourceRegion,
       targetRegion,
-      serviceMs: Math.max(0.1, tele?.p50Ms ?? 1),
+      serviceMs,
+      queueMs,
       networkLatencyMs: incomingEdgeId
         ? Math.max(0, getOneWayLatencyMs(sourceRegion, targetRegion))
         : 0,
-      errorRate: Math.min(1, Math.max(0, tele?.errorRate ?? 0)),
-      p99Ms: Math.max(0, tele?.p99Ms ?? 0),
+      errorRate: Math.min(1, finiteNonNegative(tele?.errorRate)),
+      droppedRps: finiteNonNegative(tele?.droppedRps),
+      p99Ms: finiteNonNegative(tele?.p99Ms),
+      circuitState: incomingEdgeId
+        ? options.circuits?.[incomingEdgeId]?.state ?? edge?.circuit ?? "closed"
+        : "closed",
     });
 
     const candidates: Array<{ id: string; target: string }> = [];
@@ -189,7 +214,9 @@ function walkHottestPath(
       if (edge && !visited.has(edge.target)) candidates.push({ id: edge.id, target: edge.target });
     }
     if (candidates.length === 0) break;
-    candidates.sort((a, b) => (snapshot.edges[b.id]?.rps ?? 0) - (snapshot.edges[a.id]?.rps ?? 0));
+    candidates.sort((a, b) =>
+      (snapshot.edges[b.id]?.rps ?? 0) - (snapshot.edges[a.id]?.rps ?? 0) || a.id.localeCompare(b.id),
+    );
     incomingEdgeId = candidates[0]?.id ?? null;
     current = candidates[0]?.target ?? null;
   }
@@ -205,6 +232,9 @@ export function classifyDrop(params: {
   resourceId?: string;
   circuitOpen?: boolean;
 }): { status: PacketStatus; httpStatus: number; reason: PacketDropReason } {
+  if (params.circuitOpen) {
+    return { status: "unavailable", httpStatus: 503, reason: "circuit_open" };
+  }
   if (params.draw >= params.errorRate || params.errorRate <= 0) {
     return { status: "ok", httpStatus: 200, reason: "none" };
   }
@@ -213,60 +243,80 @@ export function classifyDrop(params: {
   if (throttleLike && params.draw < params.errorRate * 0.6) {
     return { status: "rate_limited", httpStatus: 429, reason: "rate_limit" };
   }
-  if (params.circuitOpen || params.chaos?.kind === "dependency_down") {
-    return { status: "unavailable", httpStatus: 503, reason: "circuit_open" };
+  if (params.chaos?.kind === "dependency_down") {
+    return { status: "unavailable", httpStatus: 503, reason: "dependency_down" };
   }
   if (params.p99Ms > 1000 || params.chaos?.kind === "latency_spike") {
     return { status: "timeout", httpStatus: 504, reason: "timeout" };
   }
-  if (params.chaos?.kind === "packet_loss" || params.chaos?.kind === "dns_failure") {
+  if (params.chaos?.kind === "packet_loss") {
+    return { status: "unavailable", httpStatus: 503, reason: "packet_loss" };
+  }
+  if (params.chaos?.kind === "dns_failure") {
     return { status: "unavailable", httpStatus: 503, reason: "dependency_down" };
   }
   return { status: "unavailable", httpStatus: 503, reason: "overload" };
 }
 
-/**
- * Generate one OpenTelemetry waterfall starting at the highest-RPS entry
- * node and following the hottest downstream edge at each hop.
- */
-export function generateTraceWaterfall(
+interface SampledHop {
+  hop: Hop;
+  hopIndex: number;
+  startTimeMs: number;
+  durationMs: number;
+  outcome: ReturnType<typeof classifyDrop>;
+  draw: number;
+}
+
+/** Generate trace and packets together so each hop has exactly one outcome. */
+export function generateFrameTelemetry(
   snapshot: SimTickSnapshot,
   topology: GraphTopology,
   options: TraceGeneratorOptions = {},
-): TraceWaterfall {
-  const maxSpans = Math.max(1, Math.min(MAX_TRACE_SPANS, Math.floor(options.maxSpans ?? DEFAULT_MAX_TRACE_SPANS)));
+): { trace: TraceWaterfall; packets: PacketEvent[] } {
+  const requestedSpans = Number.isFinite(options.maxSpans)
+    ? Math.floor(options.maxSpans ?? DEFAULT_MAX_TRACE_SPANS)
+    : DEFAULT_MAX_TRACE_SPANS;
+  const maxSpans = Math.max(1, Math.min(MAX_TRACE_SPANS, requestedSpans));
   const sessionId = options.sessionId ?? DEFAULT_SESSION_ID;
-  const { hops, entryId } = walkHottestPath(snapshot, topology, options.entryNodeId, maxSpans);
+  const { hops, entryId } = walkHottestPath(snapshot, topology, options, maxSpans);
   if (!entryId || hops.length === 0) {
     return {
-      traceId: traceIdFor(sessionId, snapshot.tick, "empty", topology, options.salt ?? 0),
-      rootService: "empty-canvas",
-      totalDurationMs: 0,
-      spans: [],
-      sampledAtTick: snapshot.tick,
-      sessionId,
+      trace: {
+        traceId: traceIdFor(sessionId, snapshot.tick, "empty", topology, options.salt ?? 0),
+        rootService: "empty-canvas",
+        totalDurationMs: 0,
+        spans: [],
+        sampledAtTick: snapshot.tick,
+        sessionId,
+      },
+      packets: [],
     };
   }
 
   const traceId = traceIdFor(sessionId, snapshot.tick, entryId, topology, options.salt ?? 0);
-  const spans: TraceSpan[] = [];
+  const sampled: SampledHop[] = [];
   let cursorMs = 0;
-  let parentSpanId: string | null = null;
-
   hops.forEach((hop, hopIndex) => {
-    const spanId = spanIdFor(traceId, hop.nodeId, hopIndex);
-    const draw = hashToUnitInterval(`${traceId}:${hop.nodeId}:span`);
+    cursorMs += hop.networkLatencyMs;
+    const startTimeMs = cursorMs;
+    const durationMs = hop.queueMs + hop.serviceMs;
+    const draw = hashToUnitInterval(`${traceId}:${hopIndex}:outcome`);
     const outcome = classifyDrop({
       draw,
       errorRate: hop.errorRate,
       p99Ms: hop.p99Ms,
       chaos: options.chaos,
+      resourceId: hop.resourceId,
+      circuitOpen: hop.circuitState === "open",
     });
-    const failed = outcome.status !== "ok";
-    cursorMs += hop.networkLatencyMs;
-    const startTimeMs = cursorMs;
-    cursorMs += hop.serviceMs;
-    spans.push({
+    sampled.push({ hop, hopIndex, startTimeMs, durationMs, outcome, draw });
+    cursorMs += durationMs;
+  });
+
+  let parentSpanId: string | null = null;
+  const spans: TraceSpan[] = sampled.map(({ hop, hopIndex, startTimeMs, durationMs, outcome, draw }) => {
+    const spanId = spanIdFor(traceId, hop.nodeId, hopIndex);
+    const span: TraceSpan = {
       traceId,
       spanId,
       parentSpanId,
@@ -274,9 +324,11 @@ export function generateTraceWaterfall(
       serviceName: serviceNameForNode(hop.nodeId),
       operationName: `POST /${serviceNameForNode(hop.nodeId)}`,
       startTimeMs,
-      durationMs: hop.serviceMs,
+      durationMs,
       networkLatencyMs: hop.networkLatencyMs,
-      status: failed ? "error" : "ok",
+      serviceMs: hop.serviceMs,
+      queueMs: hop.queueMs,
+      status: outcome.status === "ok" ? "ok" : "error",
       httpStatus: outcome.httpStatus,
       attributes: {
         "syscraft.node_id": hop.nodeId,
@@ -284,62 +336,32 @@ export function generateTraceWaterfall(
         "syscraft.utilization": String(snapshot.nodes[hop.nodeId]?.utilization ?? 0),
         "syscraft.queue_depth": String(snapshot.nodes[hop.nodeId]?.queueDepth ?? 0),
         "syscraft.network_latency_ms": String(hop.networkLatencyMs),
+        "syscraft.queue_ms": String(hop.queueMs),
+        "syscraft.service_ms": String(hop.serviceMs),
+        "syscraft.dropped_rps": String(hop.droppedRps),
+        "syscraft.sampled_error_rate": String(hop.errorRate),
+        "syscraft.drop_draw": String(draw),
+        "syscraft.chaos_kind": options.chaos?.active ? options.chaos.kind : "none",
+        "syscraft.circuit_state": hop.circuitState,
         "syscraft.drop_reason": outcome.reason,
       },
-    });
+    };
     parentSpanId = spanId;
+    return span;
   });
 
-  return {
-    traceId,
-    rootService: serviceNameForNode(hops[0]?.nodeId ?? entryId),
-    totalDurationMs: cursorMs,
-    spans,
-    sampledAtTick: snapshot.tick,
-    sessionId,
-  };
-}
-
-/**
- * Deterministic packet records for the X-Ray drawer. At most MAX_PACKET_EVENTS
- * are emitted; every record is reproducible from the frame identity, and each
- * includes a hop waterfall path, network latency, status and drop reason.
- */
-export function generatePacketEvents(
-  snapshot: SimTickSnapshot,
-  topology: GraphTopology,
-  options: TraceGeneratorOptions = {},
-): PacketEvent[] {
-  const sessionId = options.sessionId ?? DEFAULT_SESSION_ID;
-  const { hops, entryId } = walkHottestPath(snapshot, topology, options.entryNodeId, MAX_TRACE_SPANS);
-  if (!entryId || hops.length === 0) return [];
-
-  const traceId = traceIdFor(sessionId, snapshot.tick, entryId, topology, options.salt ?? 0);
-  const resourceById = new Map(topology.nodes.map((n) => [n.id, n.resourceId] as const));
-  const pathNodeIds = hops.map((h) => h.nodeId);
-  const events: PacketEvent[] = [];
-  let cursorMs = 0;
-
-  for (const [hopIndex, hop] of hops.entries()) {
-    if (events.length >= MAX_PACKET_EVENTS) break;
+  const pathNodeIds = hops.map((hop) => hop.nodeId);
+  const edgeById = new Map(topology.edges.map((edge) => [edge.id, edge]));
+  const packets: PacketEvent[] = [];
+  for (const { hop, hopIndex, startTimeMs, outcome, draw } of sampled) {
+    if (packets.length >= MAX_PACKET_EVENTS) break;
     if (!hop.edgeId) continue;
-    cursorMs += hop.networkLatencyMs;
-    const edge = topology.edges.find((e) => e.id === hop.edgeId);
+    const edge = edgeById.get(hop.edgeId);
     const flow = snapshot.edges[hop.edgeId];
-    const draw = hashToUnitInterval(`${traceId}:${hop.edgeId}:packet`);
-    const outcome = classifyDrop({
-      draw,
-      errorRate: Math.max(hop.errorRate, flow?.errorRate ?? 0),
-      p99Ms: hop.p99Ms,
-      chaos: options.chaos,
-      resourceId: resourceById.get(hop.nodeId),
-      circuitOpen: edge?.circuit === "open",
-    });
-    const spanId = spanIdFor(traceId, hop.nodeId, hopIndex);
-    events.push({
+    packets.push({
       packetId: packetIdFor(traceId, hop.edgeId, hopIndex),
       traceId,
-      spanId,
+      spanId: spanIdFor(traceId, hop.nodeId, hopIndex),
       sessionId,
       tick: snapshot.tick,
       edgeId: hop.edgeId,
@@ -349,8 +371,9 @@ export function generatePacketEvents(
       operationName: `POST /${serviceNameForNode(hop.nodeId)}`,
       hopIndex,
       pathNodeIds: [...pathNodeIds],
-      emittedAtMs: cursorMs,
+      emittedAtMs: startTimeMs,
       serviceMs: hop.serviceMs,
+      queueMs: hop.queueMs,
       networkLatencyMs: hop.networkLatencyMs,
       status: outcome.status,
       httpStatus: outcome.httpStatus,
@@ -360,15 +383,48 @@ export function generatePacketEvents(
         "syscraft.edge_rps": String(flow?.rps ?? 0),
         "syscraft.p99_ms": String(hop.p99Ms),
         "syscraft.network_latency_ms": String(hop.networkLatencyMs),
+        "syscraft.queue_ms": String(hop.queueMs),
+        "syscraft.service_ms": String(hop.serviceMs),
+        "syscraft.dropped_rps": String(hop.droppedRps),
+        "syscraft.sampled_error_rate": String(hop.errorRate),
+        "syscraft.drop_draw": String(draw),
+        "syscraft.chaos_kind": options.chaos?.active ? options.chaos.kind : "none",
+        "syscraft.circuit_state": hop.circuitState,
         "syscraft.drop_reason": outcome.reason,
       },
     });
-    cursorMs += hop.serviceMs;
   }
-  return events;
+
+  return {
+    trace: {
+      traceId,
+      rootService: serviceNameForNode(hops[0]?.nodeId ?? entryId),
+      totalDurationMs: cursorMs,
+      spans,
+      sampledAtTick: snapshot.tick,
+      sessionId,
+    },
+    packets,
+  };
 }
 
-/** Generate a batch of waterfalls for the trace explorer (distinct, deterministic IDs). */
+export function generateTraceWaterfall(
+  snapshot: SimTickSnapshot,
+  topology: GraphTopology,
+  options: TraceGeneratorOptions = {},
+): TraceWaterfall {
+  return generateFrameTelemetry(snapshot, topology, options).trace;
+}
+
+export function generatePacketEvents(
+  snapshot: SimTickSnapshot,
+  topology: GraphTopology,
+  options: TraceGeneratorOptions = {},
+): PacketEvent[] {
+  return generateFrameTelemetry(snapshot, topology, options).packets;
+}
+
+/** Generate a batch of distinct deterministic synthetic waterfalls. */
 export function generateTraceBatch(
   snapshot: SimTickSnapshot,
   topology: GraphTopology,

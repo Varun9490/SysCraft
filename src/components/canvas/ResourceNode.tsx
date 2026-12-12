@@ -49,6 +49,7 @@ import {
   type ResourceNodeData,
 } from "@/types/resource";
 import { resolveInstanceSizing } from "@/engine/instanceSizing";
+import type { NodeTelemetry } from "@/types/simulation";
 import { getCustomResource } from "@/store/customResourceRegistry";
 import { useCanvasStore } from "@/store/useCanvasStore";
 import { useCanvasPrefsStore } from "@/store/useCanvasPrefsStore";
@@ -141,6 +142,43 @@ function formatMs(ms: number): string {
   return `${ms.toFixed(1)}ms`;
 }
 
+/**
+ * Per-node telemetry selector with display-precision equality. The store still
+ * publishes every node's row at 10 Hz and this component still subscribes only
+ * to `nodeTelemetry[id]`, but a steady-state tick whose formatted badges are
+ * identical returns the previous row reference, so React bails out instead of
+ * reconciling 200 node bodies ten times a second. Every value that can change
+ * the rendered output (including tone thresholds and the saturation flag) is
+ * part of the signature; a real badge change immediately returns the new row.
+ */
+const telemetryByNodeDisplay = new Map<string, { signature: string; row: NodeTelemetry | undefined }>();
+
+function telemetryDisplaySignature(telemetry: NodeTelemetry | undefined): string {
+  if (!telemetry) return "-";
+  return [
+    formatRps(telemetry.arrivalRps),
+    telemetry.cpuPct.toFixed(0),
+    telemetry.cpuPct >= 85 ? 2 : telemetry.cpuPct >= 65 ? 1 : 0,
+    formatMs(telemetry.p99Ms),
+    (telemetry.errorRate * 100).toFixed(1),
+    telemetry.errorRate >= 0.2 ? 2 : telemetry.errorRate >= 0.05 ? 1 : 0,
+    telemetry.queueDepth.toFixed(0),
+    telemetry.concurrentInFlight.toFixed(0),
+    telemetry.utilization >= 1 ? 1 : 0,
+    formatRps(telemetry.outputRps),
+    telemetry.ttftMs > 0 ? formatMs(telemetry.ttftMs) : "0ms",
+  ].join("|");
+}
+
+function selectDisplayTelemetry(id: string, telemetry: NodeTelemetry | undefined): NodeTelemetry | undefined {
+  const signature = telemetryDisplaySignature(telemetry);
+  const cached = telemetryByNodeDisplay.get(id);
+  if (cached && cached.signature === signature) return cached.row;
+  if (telemetryByNodeDisplay.size > 512) telemetryByNodeDisplay.clear();
+  telemetryByNodeDisplay.set(id, { signature, row: telemetry });
+  return telemetry;
+}
+
 function errorTone(errorRate: number): string {
   if (errorRate >= 0.2) return "text-red-400";
   if (errorRate >= 0.05) return "text-amber-300";
@@ -172,8 +210,109 @@ function roundedRectPath(width: number, height: number, radius = 12): string {
   ].join(" ");
 }
 
+/**
+ * Static leaves are memoised so the mandated 10 Hz telemetry subscription only
+ * reconciles the badge text — never the icon, label, Rough frame or React Flow
+ * handles. Each of those is a stable prop, so 200 nodes × 10 Hz stops rebuilding
+ * ~10 elements per node per tick.
+ */
+interface NodeIdentityProps {
+  Icon: LucideIcon;
+  accent: string;
+  label: string;
+  category: ResourceCategory;
+  status: "ok" | "degraded" | "saturated" | "idle";
+}
+
+const NodeIdentity = memo(function NodeIdentity({
+  Icon,
+  accent,
+  label,
+  category,
+  status,
+}: NodeIdentityProps) {
+  return (
+    <div className="flex items-center gap-2">
+      <span
+        className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-lg"
+        style={{ backgroundColor: `${accent}1f`, color: accent }}
+      >
+        <Icon size={15} weight="bold" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[12.5px] font-semibold leading-tight text-zinc-100">{label}</p>
+        <p className="truncate text-[9.5px] font-medium uppercase tracking-[0.14em] text-zinc-500">
+          {category.replace("_", " ")}
+        </p>
+      </div>
+      {status === "saturated" ? (
+        <span
+          className="flex h-4 w-4 shrink-0 animate-pulse items-center justify-center rounded-full bg-red-400 text-[9px] font-bold text-zinc-950"
+          title="Saturated — arrivals exceed capacity"
+        >
+          !
+        </span>
+      ) : status === "degraded" ? (
+        <span
+          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-amber-300 text-[9px] font-bold text-zinc-950"
+          title="Degraded — error budget burning"
+        >
+          !
+        </span>
+      ) : (
+        <span
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+            status === "ok" ? "bg-emerald-400/80" : "bg-zinc-700"
+          }`}
+          title={status === "ok" ? "Healthy" : "No live telemetry"}
+        />
+      )}
+    </div>
+  );
+});
+
+const NodeHandles = memo(function NodeHandles({ accent }: { accent: string }) {
+  return (
+    <>
+      <Handle type="target" position={Position.Left} className="syscraft-handle" style={{ background: accent }} />
+      <Handle type="source" position={Position.Right} className="syscraft-handle" style={{ background: accent }} />
+    </>
+  );
+});
+
+interface SketchFrameProps {
+  paths: PathInfo[];
+  width: number;
+  height: number;
+}
+
+const SketchFrame = memo(function SketchFrame({ paths, width, height }: SketchFrameProps) {
+  if (paths.length === 0) return null;
+  return (
+    <svg
+      className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+      viewBox={`0 0 ${width} ${height}`}
+      width={width}
+      height={height}
+      aria-hidden="true"
+      data-testid="sketch-frame"
+    >
+      {paths.map((path, index) => (
+        <path
+          key={index}
+          d={path.d}
+          fill={path.fill ?? "none"}
+          stroke={path.stroke}
+          strokeWidth={path.strokeWidth}
+          strokeLinecap="round"
+        />
+      ))}
+    </svg>
+  );
+});
+
 function ResourceNodeInner({ id, data, selected }: NodeProps<Node<ResourceNodeData>>) {
-  const telemetry = useSimStore((s) => s.nodeTelemetry[id]);
+  const telemetry = useSimStore((s) => selectDisplayTelemetry(id, s.nodeTelemetry?.[id]));
   const updateNodeSize = useCanvasStore((s) => s.updateNodeSize);
   const sketchy = useCanvasPrefsStore((s) => s.sketchy);
 
@@ -192,7 +331,6 @@ function ResourceNodeInner({ id, data, selected }: NodeProps<Node<ResourceNodeDa
   // Rough.js frame paths. Memoised ONLY on geometry + stroke/fill inputs so
   // live telemetry (RPS/CPU/P99) never regenerates the sketch geometry. The
   // compiler cannot preserve this deliberately narrower dependency set.
-  /* eslint-disable react-hooks/preserve-manual-memoization -- geometry-only memo; telemetry must never regenerate paths */
   const fillStyle = "hachure";
   const sketchPaths = useMemo<PathInfo[]>(() => {
     if (!sketchy) return [];
@@ -211,7 +349,6 @@ function ResourceNodeInner({ id, data, selected }: NodeProps<Node<ResourceNodeDa
     });
     return generator.toPaths(drawable);
   }, [width, height, accent, fillStyle, sketchy]);
-  /* eslint-enable react-hooks/preserve-manual-memoization */
 
   const arrivalRps = telemetry?.arrivalRps ?? 0;
   const cpuPct = telemetry?.cpuPct ?? 0;
@@ -221,22 +358,30 @@ function ResourceNodeInner({ id, data, selected }: NodeProps<Node<ResourceNodeDa
   const inFlight = telemetry?.concurrentInFlight ?? 0;
   // Exact mirror of useCanvasStore.toGraphTopology so instance-size and
   // concurrency overrides shift this badge's cap the same way the engine sees them.
-  const sizing = resolveInstanceSizing({
-    overrideVcpu: data.overrides?.vcpu,
-    overrideMemoryGb: data.overrides?.memoryGb,
-    seedVcpu: seed?.defaults.vcpu ?? custom?.vcpu,
-    seedMemoryGb: seed?.defaults.memoryGb ?? custom?.memoryGb,
-    seedThroughputRps: seed?.defaults.baseThroughputRps ?? custom?.baseThroughputRps ?? 1000,
-    seedMaxConcurrency: seed?.defaults.maxConcurrency ?? custom?.maxConcurrency ?? 500,
-    explicitThroughputRps: data.overrides?.baseThroughputRps,
-    explicitMaxConcurrency: data.overrides?.maxConcurrency,
-  });
-  const replicas = Math.max(
-    1,
-    data.overrides?.replicationFactor ??
-      seed?.defaults.replicationFactor ??
-      custom?.replicationFactor ??
-      1,
+  // Sizing depends only on structural node/resource data, never telemetry.
+  const sizing = useMemo(
+    () => resolveInstanceSizing({
+      overrideVcpu: data.overrides?.vcpu,
+      overrideMemoryGb: data.overrides?.memoryGb,
+      seedVcpu: seed?.defaults.vcpu ?? custom?.vcpu,
+      seedMemoryGb: seed?.defaults.memoryGb ?? custom?.memoryGb,
+      seedThroughputRps: seed?.defaults.baseThroughputRps ?? custom?.baseThroughputRps ?? 1000,
+      seedMaxConcurrency: seed?.defaults.maxConcurrency ?? custom?.maxConcurrency ?? 500,
+      explicitThroughputRps: data.overrides?.baseThroughputRps,
+      explicitMaxConcurrency: data.overrides?.maxConcurrency,
+    }),
+    [
+      data.overrides?.vcpu,
+      data.overrides?.memoryGb,
+      data.overrides?.baseThroughputRps,
+      data.overrides?.maxConcurrency,
+      seed,
+      custom,
+    ],
+  );
+  const replicas = useMemo(
+    () => Math.max(1, data.overrides?.replicationFactor ?? seed?.defaults.replicationFactor ?? custom?.replicationFactor ?? 1),
+    [data.overrides?.replicationFactor, seed, custom],
   );
   const maxConcurrency = sizing.maxConcurrency * replicas;
   const saturated = Boolean(telemetry && telemetry.utilization >= 1);
@@ -260,49 +405,29 @@ function ResourceNodeInner({ id, data, selected }: NodeProps<Node<ResourceNodeDa
       )}
 
       <div
-        className="syscraft-node-enter group relative select-none transition-transform duration-200 ease-out will-change-transform hover:scale-[1.015]"
+        // At 200 nodes, `will-change: transform` promoted every card to its own
+        // compositing layer and the enter/hover transitions forced per-frame
+        // style work. Keep hover feedback but drop the permanent promotion.
+        className="syscraft-node-enter group relative select-none hover:scale-[1.015]"
         style={{ width, height }}
         title={tooltip}
       >
         <div
-          className={`relative flex h-full w-full flex-col overflow-hidden rounded-xl border bg-zinc-950 transition-[border-color,box-shadow,transform] duration-200 ${
-            selected ? "shadow-[0_0_0_3px_rgba(125,211,252,0.18),0_16px_40px_-16px_rgba(0,0,0,0.9)]" : "group-hover:shadow-[0_14px_36px_-18px_rgba(0,0,0,0.85)]"
+          className={`relative flex h-full w-full flex-col overflow-hidden rounded-xl border bg-zinc-950 ${
+            selected ? "shadow-[0_0_0_3px_rgba(125,211,252,0.18),0_16px_40px_-16px_rgba(0,0,0,0.9)]" : ""
           }`}
           style={{ borderColor: sketchy ? "transparent" : selected ? "#7dd3fc" : `${accent}55` }}
         >
           <span aria-hidden="true" className="h-[3px] w-full shrink-0" style={{ backgroundColor: accent }} />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 opacity-60"
-            style={{ background: `radial-gradient(140px circle at 85% -10%, ${accent}26, transparent 70%)` }}
-          />
 
           <div className="relative flex min-h-0 flex-1 flex-col justify-center gap-1 px-3 py-2">
-            <div className="flex items-center gap-2">
-              <span
-                className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-lg"
-                style={{ backgroundColor: `${accent}1f`, color: accent }}
-              >
-                {/* eslint-disable-next-line react-hooks/static-components -- stable module-level icon lookup, not a component made during render */}
-                <Icon size={15} weight="bold" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[12.5px] font-semibold leading-tight text-zinc-100">{label}</p>
-                <p className="truncate text-[9.5px] font-medium uppercase tracking-[0.14em] text-zinc-500">
-                  {category.replace("_", " ")}
-                </p>
-              </div>
-              {(saturated || degraded) && (
-                <span
-                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-zinc-950 ${
-                    saturated ? "animate-pulse bg-red-400" : "bg-amber-300"
-                  }`}
-                  title={saturated ? "Saturated — arrivals exceed capacity" : "Degraded — error budget burning"}
-                >
-                  !
-                </span>
-              )}
-            </div>
+            <NodeIdentity
+              Icon={Icon}
+              accent={accent}
+              label={label}
+              category={category}
+              status={saturated ? "saturated" : degraded ? "degraded" : telemetry ? "ok" : "idle"}
+            />
 
             {zoom >= 2 && (
               <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] font-medium tabular-nums">
@@ -330,29 +455,19 @@ function ResourceNodeInner({ id, data, selected }: NodeProps<Node<ResourceNodeDa
               </div>
             )}
           </div>
+          {zoom >= 2 && telemetry && (
+            <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[3px] bg-zinc-800/70">
+              <span
+                className={`block h-full transition-[width] duration-200 ${
+                  cpuPct >= 85 ? "bg-red-400" : cpuPct >= 65 ? "bg-amber-300" : "bg-sky-400"
+                }`}
+                style={{ width: `${Math.max(2, Math.min(100, cpuPct))}%` }}
+              />
+            </span>
+          )}
         </div>
 
-        {sketchy && sketchPaths.length > 0 && (
-          <svg
-            className="pointer-events-none absolute inset-0 z-10 h-full w-full"
-            viewBox={`0 0 ${width} ${height}`}
-            width={width}
-            height={height}
-            aria-hidden="true"
-            data-testid="sketch-frame"
-          >
-            {sketchPaths.map((path, index) => (
-              <path
-                key={index}
-                d={path.d}
-                fill={path.fill ?? "none"}
-                stroke={path.stroke}
-                strokeWidth={path.strokeWidth}
-                strokeLinecap="round"
-              />
-            ))}
-          </svg>
-        )}
+        <SketchFrame paths={sketchPaths} width={width} height={height} />
 
         {/* Region / multi-AZ + creator comment chips sit OUTSIDE the overflow-hidden
             border box, so the top/bottom half of the pill is never clipped away. */}
@@ -375,18 +490,7 @@ function ResourceNodeInner({ id, data, selected }: NodeProps<Node<ResourceNodeDa
 
         {/* Handles live outside the overflow-hidden border box so the full disc
             is grabbable (React Flow hit-tests against the visible box). */}
-        <Handle
-          type="target"
-          position={Position.Left}
-          className="syscraft-handle"
-          style={{ background: accent }}
-        />
-        <Handle
-          type="source"
-          position={Position.Right}
-          className="syscraft-handle"
-          style={{ background: accent }}
-        />
+        <NodeHandles accent={accent} />
       </div>
     </>
   );

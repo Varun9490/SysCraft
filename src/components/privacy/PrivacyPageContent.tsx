@@ -6,12 +6,17 @@ import { CheckCircle2, Database, KeyRound, Send, ShieldCheck } from "@/component
 import { Reveal, StaggerChild, StaggerGroup } from "@/components/ui/motion";
 
 /**
- * The privacy truth panel: not a ToS — a plain inventory of what this app
- * stores on your device and every external host it can reach, with the
- * condition under which it does. If behavior changes, this page changes with
- * it (same discipline as /reference/numbers). Sources: learning/platform/storage.ts,
- * store/canvasPersistence.ts, store/db.ts, engine/aiClient.ts, engine/roomSync.ts,
- * engine/cveScanner.ts.
+ * The privacy truth panel: not a ToS — a plain, checkable inventory of the
+ * stores this app uses and the external hosts it can reach, with the exact
+ * condition for each. If behavior changes, this page changes with it (same
+ * discipline as /reference/numbers). We list every path we have audited,
+ * including Catch Up, but treat that claim as falsifiable: a mismatch is a bug.
+ * Sources: learning/platform/storage.ts, store/canvasPersistence.ts, store/db.ts,
+ * engine/aiClient.ts, engine/roomSync.ts, engine/cveScanner.ts,
+ * lib/catchup/db.ts, lib/catchup/native.ts, lib/catchup/rss.ts,
+ * lib/catchup/ai/{index,gemini,cloudflare}.ts, data/catchup/feeds.ts,
+ * data/catchup/index.ts, components/catchup/settings/SettingsView.tsx,
+ * components/catchup/library/LibraryView.tsx, cloudflare-worker/catchup-ai-proxy.js.
  */
 
 const STAYS_LOCAL: Array<{ title: string; detail: string }> = [
@@ -36,24 +41,57 @@ const STAYS_LOCAL: Array<{ title: string; detail: string }> = [
       "Recall and game records (syscraft.practice.*, syscraft.play.scores), prediction history, room code and config, start-checklist state, plugin packs, and the OpenCode bridge toggle all live in localStorage under the syscraft.* namespace, editable or removable in devtools. Your saved API key lives here too — under syscraft.byok, excluded from ordinary backups.",
   },
   {
+    title: "Catch Up articles, cards, and settings",
+    detail:
+      "The Catch Up feature keeps its own data outside the syscraft.* namespace: an IndexedDB database named catchup-db (Dexie tables articles, cards, attempts, srs, kv for settings, and feedPosts), with localStorage fallbacks under catchup:v1:articles, catchup:v1:cards, catchup:v1:attempts, catchup:v1:srs, catchup:v1:settings, and catchup:v1:feedPosts when IndexedDB is unavailable. Its settings hold your theme, reminders, streak, feed list, Gemini API key, and Cloudflare account/token/proxy values. There is no server mirror, but these keys and tables are also outside the main backup and Delete all local data flow.",
+  },
+  {
+    title: "Native preferences (Android / WebView)",
+    detail:
+      "In the native WebView, small preferences are stored with Capacitor Preferences (@capacitor/preferences) instead of browser localStorage. On the web — or if the native plugin is unavailable — the same getPref/setPref helpers fall back to ordinary localStorage. These preferences are device-local; a failed write degrades silently.",
+  },
+  {
     title: "Accounts and analytics",
     detail:
-      "There are no accounts, no tracking pixels, and no analytics beacons. The static site sets no cookie beyond what the browser needs to function, and the default AI reviewer is a deterministic heuristic that makes no network request at all.",
+      "There are no accounts, no tracking pixels, and no analytics beacons — in the main app or in Catch Up. The static site sets no cookie beyond what the browser needs to function, no backend is mandatory, and the default AI reviewer is a deterministic heuristic that makes no network request at all.",
+  },
+  {
+    title: "Opt-in AI reviewers stay closed until you act",
+    detail:
+      "The BYOK Staff Reviewer panel starts disabled. Opening it, typing or saving a key, navigating routes, and background timers never trigger a request. A serialized snapshot of the live canvas topology is built only when you click Ask reviewer, and it is sent only if you have saved a key. Clearing the key removes it from localStorage immediately.",
   },
 ];
 
 const LEAVES_ONLY_WHEN_YOU_CHOOSE: Array<{ title: string; detail: string; when: string }> = [
   {
     title: "Cloud AI with your own API key",
-    when: "Only after you save a key in Settings — stored locally under syscraft.byok",
+    when: "Only after you save a key and explicitly request a review (Settings AI engine or the canvas Staff Reviewer → Ask reviewer)",
     detail:
-      "Your browser posts the topology brief directly to the provider you pick: generativelanguage.googleapis.com, api.openai.com, or api.anthropic.com. The key is part of that request to the provider only; it is never sent to SysCraft infrastructure, because none exists. It is deliberately excluded from normal backups, so a backup file cannot leak your credential. Clearing the key stops the calls. This is an opt-in server round-trip to the provider.",
+      "Your browser posts the serialized topology directly to the provider you pick: generativelanguage.googleapis.com, api.openai.com, or api.anthropic.com. In this main reviewer a custom endpoint is accepted only as an absolute HTTPS URL and must not contain embedded credentials; its key travels in a provider header, never in the URL. (Catch Up has a separate AI engine with its own provider setup and credential store, listed below.) The key is never sent to SysCraft infrastructure, because none exists. It is deliberately excluded from normal backups, so a backup file cannot leak your credential. Clearing the key stops the calls. This is a real opt-in round-trip to the provider, not offline behavior. An unreachable provider, timeout, or malformed response falls back to the deterministic questions with a visible warning — it does not retry in the background.",
+  },
+  {
+    title: "Catch Up feed sync (RSS / Atom)",
+    when: "Only when you press Sync feeds in Catch Up's Library or Settings",
+    detail:
+      "Your browser fetches the enabled feed URLs directly — there is no SysCraft relay or mirror. The eleven built-in sources are netflixtechblog.com, www.uber.com, blog.cloudflare.com, discord.com, engineering.fb.com, stripe.com, aws.amazon.com, careers.doordash.com, engineering.grab.com, http://highscalability.com/feed (a plain HTTP feed, so that request is not encrypted), and blog.bytebytego.com. You can disable any source or add your own URL; a custom URL is fetched by your browser when you sync, so that host sees the request. CORS, network, and parse failures are swallowed, and the bundled seed articles stay available. Feed content is handled locally unless you also use Catch Up's AI features.",
+  },
+  {
+    title: "Catch Up AI (Gemini and Cloudflare Workers AI)",
+    when: "Only when you press Test connection or Generate with selected provider in Catch Up Settings, or the per-post AI button in Catch Up's Library",
+    detail:
+      "Article classification, deep dives, diagrams, and quizzes send article text to the provider you selected. With the Gemini provider, the browser calls generativelanguage.googleapis.com and sends your Google API key in an x-goog-api-key request header — never in the URL, where it could be logged or leak through a referrer. With Cloudflare Workers AI, the browser posts to your configured proxy URL (needed in the browser/WebView because the Cloudflare REST API lacks CORS headers); the proxy forwards it to api.cloudflare.com/client/v4/accounts/{accountId}/ai/run/{model}. Your Cloudflare API token goes in an Authorization: Bearer header and, if set, the proxy secret in X-CatchUp-Key, so the proxy host you configure sees those headers. Non-browser runtimes can call api.cloudflare.com directly. If either provider fails for any reason, Catch Up automatically retries the other configured provider (Gemini ↔ Cloudflare), so one Generate action can produce two credentialed requests; no AI request runs on mount, on a timer, or in the background.",
   },
   {
     title: "Browser-local WebGPU model",
-    when: "Only when you explicitly load the local model in Settings",
+    when: "Only when you explicitly click Load WebGPU model in Settings",
     detail:
-      "The @mlc-ai/web-llm engine downloads the Llama-3.2-1B-Instruct-q4f16_1-MLC weights once from the public MLC model registry on HuggingFace CDN and caches them in this browser. That download is a real network fetch; after it completes, inference runs on your GPU with no further requests.",
+      "The @mlc-ai/web-llm engine is dynamically imported only after that click and a WebGPU capability check. It downloads the Llama-3.2-1B-Instruct-q4f16_1-MLC weights once from the public MLC model registry on HuggingFace CDN and caches them in this browser (or OPFS, depending on backend). That download is a real network fetch; after it completes, inference runs on your GPU with no further requests. Nothing loads or downloads automatically on mount or route change.",
+  },
+  {
+    title: "Speech recognition and voice output (mock interview)",
+    when: "Only when you press Dictate or Voice out in the Design Workbench interviewer",
+    detail:
+      "Dictate uses the browser's Web Speech Recognition API. The spoken audio is handed to the browser/OS speech service — in Chromium this is a remote Google speech service, so audio leaves your device while dictation is active; SysCraft does not receive, store, or forward that audio itself. Availability and behavior depend on your browser. Voice out uses the browser's SpeechSynthesis API with system voices and does not send your text to a SysCraft server. Both are off unless you press their buttons.",
   },
   {
     title: "Local OpenCode free-plan bridge",
@@ -86,16 +124,30 @@ const CONTROLS: Array<{ title: string; detail: string; href?: string; linkLabel?
   {
     title: "Full local backup",
     detail:
-      "Settings → Export backup is a separate snapshot of the Dexie tables plus every SysCraft-owned localStorage key, including canvas autosaves. It deliberately omits the syscraft.byok credential, so your provider key stays on this device even if you move the backup file.",
+      "Settings → Export backup is a separate snapshot of the Dexie tables plus every SysCraft-owned localStorage key, including canvas autosaves. It deliberately omits the syscraft.byok credential and the bridge token, so your provider key stays on this device even if you move the backup file.",
     href: "/settings",
     linkLabel: "Open settings",
   },
   {
-    title: "Delete everything",
+    title: "Clear your provider key",
     detail:
-      "Settings → Reset clears the Dexie tables and all SysCraft-owned localStorage keys, including canvas autosaves; resetting learner data is a separate confirmed action for syscraft.learner.v1. Nothing was on a server to survive — deletion is local and immediate.",
+      "Settings → Clear key, or Clear key inside the canvas Staff Reviewer, removes syscraft.byok from localStorage immediately. After that the reviewer cannot make a provider call; it falls back to deterministic questions without a network request.",
     href: "/settings",
     linkLabel: "Open settings",
+  },
+  {
+    title: "Delete everything (main app)",
+    detail:
+      "Settings → Reset clears the SysCraft Dexie tables and all SysCraft-owned localStorage keys, including canvas autosaves; resetting learner data is a separate confirmed action for syscraft.learner.v1. Nothing was on a server to survive — deletion is local and immediate. Catch Up's catchup-db database and catchup:v1:* keys are a separate store and are not covered by this backup or wipe; there is no unified delete control for them yet.",
+    href: "/settings",
+    linkLabel: "Open settings",
+  },
+  {
+    title: "Catch Up's own data",
+    detail:
+      "Catch Up stores articles, cards, quiz attempts, SRS records, settings, and feed posts in catchup-db / catchup:v1:* (or Capacitor Preferences on native). Its credentials are not included in the main backup. Editing or disabling feeds and providers is done in Catch Up's own Settings screen.",
+    href: "/catchup",
+    linkLabel: "Open Catch Up",
   },
   {
     title: "Numbers with provenance",
@@ -128,10 +180,12 @@ export function PrivacyPageContent() {
           </StaggerChild>
           <StaggerChild>
             <p className="mt-6 max-w-2xl text-pretty text-[15px] leading-relaxed text-content-secondary">
-              SysCraft is local-first, and &quot;local-first&quot; is a technical claim that can be audited. This is the
-              audit: every store we touch, every host we can reach, and the exact condition under which we reach it. The
-              default path is entirely on your device; the network calls below are opt-in, and each one really does
-              leave the browser — we do not call that &quot;offline&quot;.
+              SysCraft is local-first, and &quot;local-first&quot; is a technical claim that can be audited. This is
+              our inventory of the stores and external hosts in the current app — including the Catch Up feature — and
+              the exact condition under which each is reached. We aim to list every audited path, not to assert that no
+              path can ever be missed: if you find a mismatch, treat it as a bug. The default path stays on your device;
+              the network calls below are opt-in, and each one really does leave the browser — we do not call that
+              &quot;offline&quot;.
             </p>
           </StaggerChild>
         </StaggerGroup>

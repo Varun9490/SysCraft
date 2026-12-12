@@ -14,7 +14,12 @@ import {
 } from '@/components/ui/icons';
 import { SEED_RESOURCES } from '@/data/seedResources';
 import { getCustomResource } from '@/store/customResourceRegistry';
-import { buildSceneFileJson, decodeSceneShare } from '@/store/canvasPersistence';
+import {
+  buildSceneFileJson,
+  decodeSceneShare,
+  SHARE_PRIVACY_WARNING,
+  withSharePrivacyWarning,
+} from '@/store/canvasPersistence';
 import {
   useCanvasStore,
   type CanvasFlowEdge,
@@ -75,6 +80,10 @@ export function ShareViewer() {
     const store = useCanvasStore.getState();
     store.replaceTopology(decoded.scene.nodes as CanvasFlowNode[], decoded.scene.edges as CanvasFlowEdge[]);
     store.setSceneName(decoded.name ?? 'Shared design');
+    // Restore the sender's view settings through the store setters; v1 links
+    // omit them and fall back to smoothstep / level 2.
+    store.setEdgeStyle(decoded.edgeStyle ?? 'smoothstep');
+    store.setSemanticZoomLevel(decoded.semanticZoomLevel ?? 2);
     router.push('/canvas');
   }, [decoded, router]);
 
@@ -137,6 +146,17 @@ export function ShareViewer() {
           Large scenes fall back to a .syscraft.json file. Open a copy in your own canvas to simulate it, run the
           Design Doctor on it, or fork it into something new.
         </p>
+        <p
+          role="note"
+          className="mt-3 max-w-2xl rounded-lg border border-amber-500/40 bg-amber-500/[0.06] px-3 py-2 text-[12px] font-medium leading-relaxed text-amber-200"
+        >
+          {SHARE_PRIVACY_WARNING}
+        </p>
+        {copied && (
+          <p role="status" className="mt-2 text-[11.5px] text-amber-200/90">
+            {withSharePrivacyWarning('Share link copied.')}
+          </p>
+        )}
       </header>
 
       {payload === null ? (

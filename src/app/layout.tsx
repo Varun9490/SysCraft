@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
-import { Outfit } from "next/font/google";
+import { Fraunces, IBM_Plex_Mono, Outfit } from "next/font/google";
 import "@xyflow/react/dist/style.css";
 import "./globals.css";
+import "./catchup.css";
+import { NativeEntry } from "@/components/catchup/NativeEntry";
+import { SiteShellGate } from "@/components/catchup/SiteShellGate";
 import { BootRunner } from "@/components/shell/BootRunner";
 import { ThemeBridge } from "@/components/shell/ThemeBridge";
 import PlatformRuntime from "@/components/platform/shell/PlatformRuntime";
@@ -10,6 +13,24 @@ import { SITE_NAME, SITE_URL } from "@/data/contentManifest";
 const outfit = Outfit({
   subsets: ["latin"],
   variable: "--font-outfit",
+  display: "swap",
+});
+
+/**
+ * Editorial voice: Fraunces carries every display heading, IBM Plex Mono the
+ * data and index numerals. Outfit stays the interface sans. Three families,
+ * three jobs, no overlap.
+ */
+const fraunces = Fraunces({
+  subsets: ["latin"],
+  variable: "--font-display",
+  display: "swap",
+});
+
+const plexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-mono",
   display: "swap",
 });
 
@@ -50,7 +71,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={outfit.variable}>
+    <html lang="en" className={`${outfit.variable} ${fraunces.variable} ${plexMono.variable}`}>
       <body className="bg-ink font-sans text-content antialiased">
         <a
           href="#main-content"
@@ -58,9 +79,12 @@ export default function RootLayout({
         >
           Skip to main content
         </a>
+        <NativeEntry />
         <BootRunner />
         <ThemeBridge />
-        <PlatformRuntime />
+        <SiteShellGate>
+          <PlatformRuntime />
+        </SiteShellGate>
         {/* Focusable skip target only — pages own their own <main>, so this
             wrapper must never become a second main landmark. */}
         <div

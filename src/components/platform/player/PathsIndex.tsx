@@ -29,17 +29,16 @@ const PATH_CATALOG = TRACK_SUMMARIES.map((track) => ({
 }));
 
 /**
- * Category colours are decorative only (dot and card hairline). The track slug
- * is normal-size text, so it uses the theme-aware semantic token instead:
- * `text-content-secondary` measures 6.56:1 in dark and 6.64:1 in light mode
- * on `bg-app-raised`, clearing WCAG AA in both schemes.
+ * Category colours are decorative only (a dot). The track slug is normal-size
+ * text and uses the theme-aware semantic token instead, clearing WCAG AA in
+ * both schemes.
  */
-const ACCENT: Record<TrackAccent, { dot: string; ring: string }> = {
-  emerald: { dot: "bg-emerald-400", ring: "border-emerald-400/30" },
-  amber: { dot: "bg-amber-400", ring: "border-amber-400/30" },
-  rose: { dot: "bg-rose-400", ring: "border-rose-400/30" },
-  indigo: { dot: "bg-indigo-400", ring: "border-indigo-400/30" },
-  cyan: { dot: "bg-cyan-400", ring: "border-cyan-400/30" },
+const ACCENT: Record<TrackAccent, { dot: string }> = {
+  emerald: { dot: "bg-emerald-400" },
+  amber: { dot: "bg-amber-400" },
+  rose: { dot: "bg-rose-400" },
+  indigo: { dot: "bg-indigo-400" },
+  cyan: { dot: "bg-cyan-400" },
 };
 
 export function PathsIndex() {
@@ -71,31 +70,38 @@ export function PathsIndex() {
   return (
     <main className="mx-auto w-full max-w-7xl px-5 pb-24 pt-12 sm:px-8">
       <header className="max-w-3xl" data-cursor="read">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brass">Seven guided tracks</p>
-        <h1 className="mt-3 text-3xl font-semibold tracking-tight text-content sm:text-4xl">Learning paths</h1>
-        <p className="mt-4 text-[15px] leading-relaxed text-content-secondary">
-          Each track pairs a story with the engineering underneath it. Read at your own pace, then take the same idea to
-          the canvas to run it under load. Everything is saved locally in this browser.
+        <p className="kicker">Seven guided tracks</p>
+        <h1 className="mt-4 text-balance font-display text-[clamp(2.4rem,5vw,3.6rem)] leading-[1.02] tracking-[-0.025em] text-content">
+          Learning paths
+        </h1>
+        <p className="mt-5 max-w-2xl text-[15px] leading-relaxed text-content-secondary">
+          Each track pairs a story with the engineering underneath it. Read at your own pace, then take
+          the same idea to the canvas to run it under load. Everything is saved locally in this browser.
         </p>
       </header>
 
       {resumeLesson ? (
-        <div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-brass/40 bg-app-raised p-5" data-cursor="read">
+        <div
+          className="mt-9 flex flex-wrap items-center justify-between gap-4 border-y border-brass/35 py-4"
+          data-cursor="read"
+        >
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-content-secondary">Pick up where you left off</p>
-            <p className="mt-1 truncate text-[14px] text-content">{resumeLesson.title}</p>
+            <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-brass">
+              Pick up where you left off
+            </p>
+            <p className="mt-1 truncate font-display text-[17px] text-content">{resumeLesson.title}</p>
           </div>
           <Link
             href={resumeLesson.href}
-            className="inline-flex items-center gap-2 rounded-xl bg-brass px-4 py-2 text-[13px] font-semibold text-ink hover:opacity-90"
+            className="inline-flex items-center gap-2 bg-brass px-4 py-2 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-ink transition-colors hover:bg-brass-bright"
           >
             Resume lesson
-            <ArrowRight size={14} />
+            <ArrowRight size={13} />
           </Link>
         </div>
       ) : null}
 
-      <div className="mt-10 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <ol className="mt-10 border-t border-line/70">
         {PATH_CATALOG.map((track, index) => {
           const total = track.lessonIds.length;
           const completed = track.lessonIds.filter((id) => completedSet.has(id)).length;
@@ -103,50 +109,85 @@ export function PathsIndex() {
           const accent = ACCENT[track.accent];
 
           return (
-            <ScrollReveal key={track.slug} delay={index * 0.04}>
-              <Link
-                href={`/paths/${track.slug}`}
-                className={`group block h-full rounded-2xl border border-line bg-app-raised p-6 shadow-card transition-colors hover:border-brass/40 ${accent.ring}`}
-              >
-                <div className="flex items-center justify-between gap-4">
-                  <span className="inline-flex items-center gap-2 text-[12px] text-content-tertiary">
-                    <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${accent.dot}`} />
-                    <span className="text-content-secondary">{track.slug}</span>
+            <li key={track.slug}>
+              <ScrollReveal delay={index * 0.04}>
+                <Link
+                  href={`/paths/${track.slug}`}
+                  className="group grid items-baseline gap-x-6 gap-y-3 border-b border-line/70 py-6 transition-colors hover:bg-app/25 md:grid-cols-12 md:py-7"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="font-mono text-[10px] tabular-nums tracking-[0.14em] text-content-tertiary md:col-span-1"
+                  >
+                    {String(index + 1).padStart(2, "0")}
                   </span>
-                  <ArrowRight size={16} className="text-content-tertiary transition-transform group-hover:translate-x-1 group-hover:text-brass" />
-                </div>
-                <h2 className="mt-5 text-lg font-semibold text-content">{track.title}</h2>
-                <p className="mt-2 min-h-[72px] text-[13px] leading-relaxed text-content-secondary" data-cursor="read">
-                  {track.summary}
-                </p>
-                <div className="mt-5 flex flex-wrap items-center gap-4 text-[12px] text-content-tertiary">
-                  <span className="inline-flex items-center gap-1.5"><BookOpen size={13} /> {total} lessons</span>
-                  <span className="inline-flex items-center gap-1.5"><Clock size={13} /> {track.minutes} min</span>
-                </div>
-                <div className="mt-5">
-                  <div className="flex items-center justify-between text-[11px] text-content-tertiary">
-                    <span>Progress</span>
-                    <span className="font-mono text-content-secondary">
-                      {completed}/{total} · <AnimatedCounter to={percent} suffix="%" />
+
+                  <div className="md:col-span-3">
+                    <h2 className="flex items-center gap-2.5 font-display text-[23px] leading-tight tracking-tight text-content transition-colors group-hover:text-brass-bright">
+                      <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${accent.dot}`} />
+                      {track.title}
+                    </h2>
+                    <p className="mt-1 font-mono text-[9px] uppercase tracking-[0.16em] text-content-tertiary">
+                      {track.slug}
+                    </p>
+                  </div>
+
+                  <p className="max-w-md text-[13px] leading-relaxed text-content-secondary md:col-span-4" data-cursor="read">
+                    {track.summary}
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[9px] uppercase tracking-[0.14em] text-content-tertiary md:col-span-2">
+                    <span className="inline-flex items-center gap-1.5">
+                      <BookOpen size={12} /> {total} lessons
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock size={12} /> {track.minutes} min
                     </span>
                   </div>
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line">
-                    <div className={`h-full rounded-full ${accent.dot}`} style={{ width: `${percent}%` }} />
+
+                  <div className="flex items-center gap-4 md:col-span-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline justify-between font-mono text-[9px] uppercase tracking-[0.14em] text-content-tertiary">
+                        <span className="text-content-secondary">
+                          {completed}/{total}
+                        </span>
+                        <AnimatedCounter to={percent} suffix="%" />
+                      </div>
+                      <div className="mt-1.5 h-px w-full bg-line/80">
+                        <div className={`h-px ${accent.dot}`} style={{ width: `${percent}%` }} />
+                      </div>
+                    </div>
+                    <ArrowRight
+                      size={14}
+                      aria-hidden="true"
+                      className="shrink-0 -translate-x-1 text-brass opacity-0 transition-[transform,opacity] duration-300 group-hover:translate-x-0 group-hover:opacity-100"
+                    />
                   </div>
-                </div>
-              </Link>
-            </ScrollReveal>
+                </Link>
+              </ScrollReveal>
+            </li>
           );
         })}
-      </div>
+      </ol>
 
-      <div className="mt-10 flex flex-wrap items-center gap-4 rounded-2xl border border-line bg-app-raised p-6 text-[13px] text-content-secondary" data-cursor="read">
-        <p className="min-w-0 flex-1">
-          Want to build instead of read? The canvas and challenge labs are always open when you want to move from reading to building.
+      <div className="mt-10 flex flex-wrap items-baseline justify-between gap-4" data-cursor="read">
+        <p className="max-w-xl text-[13px] leading-relaxed text-content-secondary">
+          Want to build instead of read? The canvas and challenge labs are always open when you want to
+          move from reading to building.
         </p>
-        <div className="flex gap-3">
-          <Link href="/labs" className="rounded-xl border border-line px-4 py-2 text-content hover:border-brass/40">Browse labs</Link>
-          <Link href="/canvas" className="rounded-xl bg-brass px-4 py-2 font-semibold text-ink hover:opacity-90">Open canvas</Link>
+        <div className="flex gap-5">
+          <Link
+            href="/labs"
+            className="border-b border-line-strong pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-content-secondary transition-colors hover:border-brass hover:text-brass"
+          >
+            Browse labs
+          </Link>
+          <Link
+            href="/canvas"
+            className="border-b border-brass/60 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-brass transition-colors hover:text-brass-bright"
+          >
+            Open canvas
+          </Link>
         </div>
       </div>
     </main>

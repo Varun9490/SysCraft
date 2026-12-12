@@ -1,7 +1,7 @@
 import { getSeedResource } from "@/data/seedResources";
 import { getCustomResource } from "@/store/customResourceRegistry";
 import type { GraphTopology, GraphNode } from "@/types/simulation";
-import { computeTopologyCost, finite } from "./costModel";
+import { computeTopologyCost, egressNote, finite } from "./costModel";
 
 /**
  * Deterministic design-document export.
@@ -60,13 +60,35 @@ export function escapeMermaidText(value: unknown, max = 120): string {
   return text.replace(/[#&"<>[\]{}()|;:]/g, (char) => MERMAID_ENTITIES[char] ?? char);
 }
 
-/** Escape a Markdown table cell so user text cannot inject columns or HTML. */
+/**
+ * Escape a Markdown table cell so user text cannot inject columns or HTML.
+ * Backslashes must be escaped BEFORE pipes: an input of `\|` would otherwise
+ * become `\\|` (a literal backslash followed by an unescaped delimiter),
+ * letting the text break out of its cell. Order: backslash → pipe → markup.
+ */
 export function escapeMarkdownCell(value: unknown, max = 120): string {
   return boundedText(value, max, "-")
+    .replace(/\\/g, "\\\\")
     .replace(/\|/g, "\\|")
     .replace(/`/g, "'")
+    .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
+}
+
+/**
+ * Escape a user-controlled Markdown field outside a table cell: headings and
+ * the author line are raw Markdown/HTML injection points. Whitespace is
+ * collapsed first, so no injected newline can create a new block. Backslashes
+ * are escaped before all other markup so entities stay literal.
+ */
+export function escapeMarkdownText(value: unknown, max = 120, fallback = ""): string {
+  return boundedText(value, max, fallback)
+    .replace(/\\/g, "\\\\")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/([`*_[\]()#+|~!])/g, "\\$1");
 }
 
 function slug(value: string): string {
@@ -161,6 +183,8 @@ export function buildDesignDoc(topology: GraphTopology, options: DesignDocOption
   const cost = computeTopologyCost(sortedTopology, {
     requestRps: options.targetRps === undefined ? undefined : finite(options.targetRps, 0, 0, 1e9),
   });
+  // Never present inferred or absent egress as a measured number in the doc.
+  const egressCaption = egressNote(cost.egress);
   const targetIds = new Set(topology.edges.map((edge) => edge.target));
   const entries = nodes.filter((node) => !targetIds.has(node.id));
   const regions = [...new Set(nodes.map((node) => typeof node.region === "string" && node.region.length > 0 ? node.region : "us-east-1"))].sort((a, b) => a.localeCompare(b));
@@ -169,8 +193,8 @@ export function buildDesignDoc(topology: GraphTopology, options: DesignDocOption
   const used = new Set<string>();
   for (const node of nodes) stableIds[node.id] = stableMermaidId(node.id, used);
 
-  const title = boundedText(options.title, 100, "Untitled system");
-  const author = boundedText(options.author, 100, "SysCraft workbench");
+  const title = escapeMarkdownText(options.title, 100, "Untitled system");
+  const author = escapeMarkdownText(options.author, 100, "SysCraft workbench");
   const slo = finite(options.sloP99Ms, 0, 0, 600_000);
   const errorBudget = finite(options.errorBudget, 0, 0, 1);
   const hourlyBudget = finite(options.hourlyBudgetUsd, 0, 0, 1e12);
@@ -202,7 +226,7 @@ export function buildDesignDoc(topology: GraphTopology, options: DesignDocOption
     `- Regions: ${regions.length > 0 ? regions.map((region) => escapeMarkdownCell(region, 80)).join(", ") : "none"}`,
     `- Entry throughput: ${Math.round(cost.requestRps).toLocaleString("en-US")} rps`,
     `- Compute burn: $${cost.hourlyUsd.toFixed(2)}/hour · $${cost.monthlyUsd.toFixed(2)}/month · $${cost.usdPerMillionRequests.toFixed(2)} per million requests`,
-    `- Egress: $${cost.egress.usdPerHour.toFixed(2)}/hour (cross-AZ $${cost.egress.crossAzUsdPerHour.toFixed(2)}, cross-region $${cost.egress.crossRegionUsdPerHour.toFixed(2)})`,
+    `- Egress: $${cost.egress.usdPerHour.toFixed(2)}/hour (cross-AZ $${cost.egress.crossAzUsdPerHour.toFixed(2)}, cross-region $${cost.egress.crossRegionUsdPerHour.toFixed(2)})${egressCaption ? ` ${egressCaption}` : ""}`,
     `- LLM tokens: $${cost.tokens.usdPerHour.toFixed(2)}/hour across ${cost.tokens.llmNodeCount} model tier${cost.tokens.llmNodeCount === 1 ? "" : "s"}`,
     ``,
     `## 2. Architecture`,

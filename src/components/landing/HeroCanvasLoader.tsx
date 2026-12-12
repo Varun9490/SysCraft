@@ -14,7 +14,7 @@ import { HERO_CANVAS_LAYOUT as layout } from "@/components/platform/hero/heroCan
  * text where the live model uses text, so token-level typography, truncation
  * and wrap behaviour match as well as raw geometry.
  */
-function HeroCanvasSkeleton() {
+export function HeroCanvasSkeleton() {
   const pulse = "motion-reduce:animate-none animate-pulse bg-line/60 rounded-full";
   const hidden = "text-transparent select-none";
 
@@ -84,24 +84,26 @@ function HeroCanvasSkeleton() {
           ))}
         </div>
 
-        <div className={layout.shield}>
-          <span className={`${layout.shieldLabel} ${hidden}`}>Edge shield</span>
-          <label className={`${layout.shieldControl} ${hidden}`}>
-            <input type="checkbox" disabled tabIndex={-1} className="h-3.5 w-3.5 accent-brass" />
-            <span className={`${layout.shieldControlText} ${hidden}`}>standby — no hostile traffic</span>
-          </label>
-          <span className={`${layout.shieldVerdict} ${hidden}`}>idle</span>
-        </div>
+        <div className="mt-2 grid gap-2 lg:grid-cols-2">
+          <div className={layout.shield}>
+            <span className={`${layout.shieldLabel} ${hidden}`}>Edge shield</span>
+            <label className={`${layout.shieldControl} ${hidden}`}>
+              <input type="checkbox" disabled tabIndex={-1} className="h-3.5 w-3.5 accent-brass" />
+              <span className={`${layout.shieldControlText} ${hidden}`}>standby — no hostile traffic</span>
+            </label>
+            <span className={`${layout.shieldVerdict} ${hidden}`}>idle</span>
+          </div>
 
-        <div className={layout.defenses}>
-          <span className={`${layout.defenseLabel} ${hidden}`}>Defenses applied</span>
-          {layout.defenseChipWidths.map((width, index) => (
-            <span
-              key={width}
-              className={`${layout.defenseChip} ${width} h-[23px] border-line/60 ${pulse}`}
-              style={{ animationDelay: `${120 + index * 90}ms` }}
-            />
-          ))}
+          <div className={layout.defenses}>
+            <span className={`${layout.defenseLabel} ${hidden}`}>Defenses applied</span>
+            {layout.defenseChipWidths.map((width, index) => (
+              <span
+                key={index}
+                className={`${layout.defenseChip} ${width} h-[23px] border-line/60 ${pulse}`}
+                style={{ animationDelay: `${120 + index * 90}ms` }}
+              />
+            ))}
+          </div>
         </div>
 
         <p className={`${layout.evidence} ${hidden}`}>

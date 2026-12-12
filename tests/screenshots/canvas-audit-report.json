@@ -1,0 +1,2795 @@
+{
+  "base": "http://127.0.0.1:3210",
+  "mobile": {
+    "article1": {
+      "label": "mobile article 1",
+      "article": "Scaling Netflix's Edge Caching with a Tiered Cache Hierarchy",
+      "badge": "",
+      "step": "Step 1/4",
+      "viewport": {
+        "w": 390,
+        "h": 844,
+        "dpr": 1
+      },
+      "canvasBox": {
+        "x": 18,
+        "y": 107,
+        "w": 354,
+        "h": 598,
+        "right": 372,
+        "bottom": 705
+      },
+      "transform": "translate(7.81787px, 16.7835px) scale(0.934708)",
+      "scale": 0.934708,
+      "scroller": {
+        "box": {
+          "x": 1,
+          "y": 85,
+          "w": 388,
+          "h": 629,
+          "right": 389,
+          "bottom": 714
+        },
+        "scrollTop": 930,
+        "scrollHeight": 6014,
+        "clientHeight": 629
+      },
+      "canvasFullyVisible": true,
+      "nodeCount": 7,
+      "edgeCount": 8,
+      "nodeBoxes": [
+        {
+          "i": 0,
+          "title": "Viewer Device",
+          "box": {
+            "x": 48.3,
+            "y": 135,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 188.5,
+            "bottom": 202.3
+          },
+          "cardBox": {
+            "x": 48.3,
+            "y": 135,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 188.5,
+            "bottom": 202.3
+          }
+        },
+        {
+          "i": 1,
+          "title": "PoP Edge Cache (L1)",
+          "box": {
+            "x": 84.2,
+            "y": 230.3,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 224.4,
+            "bottom": 297.6
+          },
+          "cardBox": {
+            "x": 84.2,
+            "y": 230.3,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 224.4,
+            "bottom": 297.6
+          }
+        },
+        {
+          "i": 2,
+          "title": "Single-Flight Coalescer",
+          "box": {
+            "x": 38.9,
+            "y": 325.7,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 179.1,
+            "bottom": 393
+          },
+          "cardBox": {
+            "x": 38.9,
+            "y": 325.7,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 179.1,
+            "bottom": 393
+          }
+        },
+        {
+          "i": 3,
+          "title": "Consistent Hash Router",
+          "box": {
+            "x": 38.9,
+            "y": 421,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 179.1,
+            "bottom": 488.3
+          },
+          "cardBox": {
+            "x": 38.9,
+            "y": 421,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 179.1,
+            "bottom": 488.3
+          }
+        },
+        {
+          "i": 4,
+          "title": "Regional Cache Cluster (L2)",
+          "box": {
+            "x": 165.6,
+            "y": 516.4,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 305.8,
+            "bottom": 583.7
+          },
+          "cardBox": {
+            "x": 165.6,
+            "y": 516.4,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 305.8,
+            "bottom": 583.7
+          }
+        },
+        {
+          "i": 5,
+          "title": "Origin Metadata Service",
+          "box": {
+            "x": 165.6,
+            "y": 611.7,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 305.8,
+            "bottom": 679
+          },
+          "cardBox": {
+            "x": 165.6,
+            "y": 611.7,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 305.8,
+            "bottom": 679
+          }
+        },
+        {
+          "i": 6,
+          "title": "Invalidation Broadcaster",
+          "box": {
+            "x": 210.9,
+            "y": 135,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 351.1,
+            "bottom": 202.3
+          },
+          "cardBox": {
+            "x": 210.9,
+            "y": 135,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 351.1,
+            "bottom": 202.3
+          }
+        }
+      ],
+      "nodeTitles": [
+        "Viewer Device(13px→12.2px)",
+        "PoP Edge Cache (L1)(13px→12.2px)",
+        "Single-Flight Coalescer(13px→12.2px)",
+        "Consistent Hash Router(13px→12.2px)",
+        "Regional Cache Cluster (L2)(13px→12.2px)",
+        "Origin Metadata Service(13px→12.2px)",
+        "Invalidation Broadcaster(13px→12.2px)"
+      ],
+      "nodeFontSizes": {
+        "title": [
+          13
+        ],
+        "kind": [
+          9
+        ],
+        "metric": [
+          10
+        ],
+        "renderedTitle": [
+          12.2
+        ],
+        "renderedKind": [
+          8.4
+        ]
+      },
+      "edgeFontSizes": [
+        "9px→8.4px"
+      ],
+      "visibleEdgeLabelCount": 1,
+      "edgeLabels": [
+        {
+          "label": "segment request",
+          "size": 9,
+          "rendered": 8.4,
+          "box": {
+            "x": 101.6,
+            "y": 211.4,
+            "w": 69.4,
+            "h": 9.3,
+            "right": 171.1,
+            "bottom": 220.7
+          }
+        }
+      ],
+      "nodeNodeOverlaps": [],
+      "nodeEdgeOverlapCount": 23,
+      "nodeEdgeOverlapSample": [
+        {
+          "node": 0,
+          "edge": 0,
+          "nodeTitle": "Viewer Device",
+          "edgeLabel": "segment request",
+          "overlap": true,
+          "area": 4205.8,
+          "iw": 124.8,
+          "ih": 33.7
+        },
+        {
+          "node": 0,
+          "edge": 6,
+          "nodeTitle": "Viewer Device",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4205.8,
+          "iw": 124.8,
+          "ih": 33.7
+        },
+        {
+          "node": 0,
+          "edge": 7,
+          "nodeTitle": "Viewer Device",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 1466,
+          "iw": 43.5,
+          "ih": 33.7
+        },
+        {
+          "node": 1,
+          "edge": 0,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "segment request",
+          "overlap": true,
+          "area": 4205.8,
+          "iw": 124.8,
+          "ih": 33.7
+        },
+        {
+          "node": 1,
+          "edge": 1,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4710.7,
+          "iw": 140.2,
+          "ih": 33.6
+        },
+        {
+          "node": 1,
+          "edge": 5,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4710.7,
+          "iw": 140.2,
+          "ih": 33.6
+        },
+        {
+          "node": 1,
+          "edge": 6,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4724.7,
+          "iw": 140.2,
+          "ih": 33.7
+        },
+        {
+          "node": 1,
+          "edge": 7,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5343.6,
+          "iw": 79.4,
+          "ih": 67.3
+        },
+        {
+          "node": 2,
+          "edge": 1,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4710.7,
+          "iw": 140.2,
+          "ih": 33.6
+        },
+        {
+          "node": 2,
+          "edge": 2,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4724.7,
+          "iw": 140.2,
+          "ih": 33.7
+        },
+        {
+          "node": 2,
+          "edge": 5,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 7766.4,
+          "iw": 115.4,
+          "ih": 67.3
+        },
+        {
+          "node": 2,
+          "edge": 7,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 2294.9,
+          "iw": 34.1,
+          "ih": 67.3
+        }
+      ],
+      "edgeLabelOnNodeCount": 0,
+      "edgeLabelOnNodeSample": [],
+      "cardOverflow": [],
+      "clippedText": [
+        {
+          "node": "Viewer Device",
+          "text": "~2.4M req/s peak",
+          "scrollWidth": 88,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "PoP Edge Cache (L1)",
+          "text": "~78% hit, 1.8 ms p99",
+          "scrollWidth": 110,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Single-Flight Coalescer",
+          "text": "coordinator",
+          "scrollWidth": 68,
+          "clientWidth": 36,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Single-Flight Coalescer",
+          "text": "~12x duplicate suppression",
+          "scrollWidth": 143,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Consistent Hash Router",
+          "text": "~640 virtual nodes",
+          "scrollWidth": 99,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Regional Cache Cluster (L2)",
+          "text": "~94% cumulative hit ratio",
+          "scrollWidth": 137,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Origin Metadata Service",
+          "text": "service",
+          "scrollWidth": 43,
+          "clientWidth": 36,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Origin Metadata Service",
+          "text": "~0.6% of total traffic",
+          "scrollWidth": 121,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Invalidation Broadcaster",
+          "text": "~200k purge events/s burst",
+          "scrollWidth": 143,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        }
+      ],
+      "overflowingText": [],
+      "nodesOutsideCanvas": [],
+      "pathCrossings": [
+        {
+          "edge": 5,
+          "edgeLabel": "",
+          "node": 2,
+          "nodeTitle": "Single-Flight Coalescer",
+          "sampledHits": 23
+        },
+        {
+          "edge": 7,
+          "edgeLabel": "",
+          "node": 2,
+          "nodeTitle": "Single-Flight Coalescer",
+          "sampledHits": 22
+        },
+        {
+          "edge": 7,
+          "edgeLabel": "",
+          "node": 3,
+          "nodeTitle": "Consistent Hash Router",
+          "sampledHits": 23
+        }
+      ],
+      "pillOverlaps": [],
+      "staleLandscapeHintCount": 0,
+      "expandedHint": []
+    },
+    "expanded": {
+      "label": "mobile article 1 EXPANDED",
+      "article": "Scaling Netflix's Edge Caching with a Tiered Cache Hierarchy",
+      "badge": "",
+      "step": "Step 1/4",
+      "viewport": {
+        "w": 390,
+        "h": 844,
+        "dpr": 1
+      },
+      "canvasBox": {
+        "x": 0,
+        "y": 0,
+        "w": 390,
+        "h": 844,
+        "right": 390,
+        "bottom": 844
+      },
+      "transform": "translate(2.07784px, 99.0419px) scale(1.06587)",
+      "scale": 1.06587,
+      "scroller": {
+        "box": {
+          "x": 1,
+          "y": 85,
+          "w": 388,
+          "h": 629,
+          "right": 389,
+          "bottom": 714
+        },
+        "scrollTop": 930,
+        "scrollHeight": 5406,
+        "clientHeight": 629
+      },
+      "canvasFullyVisible": false,
+      "nodeCount": 7,
+      "edgeCount": 8,
+      "nodeBoxes": [
+        {
+          "i": 0,
+          "title": "Viewer Device",
+          "box": {
+            "x": 27.7,
+            "y": 111.8,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 187.5,
+            "bottom": 188.6
+          },
+          "cardBox": {
+            "x": 27.7,
+            "y": 111.8,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 187.5,
+            "bottom": 188.6
+          }
+        },
+        {
+          "i": 1,
+          "title": "PoP Edge Cache (L1)",
+          "box": {
+            "x": 68.7,
+            "y": 220.6,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 228.6,
+            "bottom": 297.3
+          },
+          "cardBox": {
+            "x": 68.7,
+            "y": 220.6,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 228.6,
+            "bottom": 297.3
+          }
+        },
+        {
+          "i": 2,
+          "title": "Single-Flight Coalescer",
+          "box": {
+            "x": 17,
+            "y": 329.3,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 176.9,
+            "bottom": 406
+          },
+          "cardBox": {
+            "x": 17,
+            "y": 329.3,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 176.9,
+            "bottom": 406
+          }
+        },
+        {
+          "i": 3,
+          "title": "Consistent Hash Router",
+          "box": {
+            "x": 17,
+            "y": 438,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 176.9,
+            "bottom": 514.7
+          },
+          "cardBox": {
+            "x": 17,
+            "y": 438,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 176.9,
+            "bottom": 514.7
+          }
+        },
+        {
+          "i": 4,
+          "title": "Regional Cache Cluster (L2)",
+          "box": {
+            "x": 161.4,
+            "y": 546.7,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 321.3,
+            "bottom": 623.4
+          },
+          "cardBox": {
+            "x": 161.4,
+            "y": 546.7,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 321.3,
+            "bottom": 623.4
+          }
+        },
+        {
+          "i": 5,
+          "title": "Origin Metadata Service",
+          "box": {
+            "x": 161.4,
+            "y": 655.4,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 321.3,
+            "bottom": 732.2
+          },
+          "cardBox": {
+            "x": 161.4,
+            "y": 655.4,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 321.3,
+            "bottom": 732.2
+          }
+        },
+        {
+          "i": 6,
+          "title": "Invalidation Broadcaster",
+          "box": {
+            "x": 213.1,
+            "y": 111.8,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 373,
+            "bottom": 188.6
+          },
+          "cardBox": {
+            "x": 213.1,
+            "y": 111.8,
+            "w": 159.9,
+            "h": 76.7,
+            "right": 373,
+            "bottom": 188.6
+          }
+        }
+      ],
+      "nodeTitles": [
+        "Viewer Device(13px→13.9px)",
+        "PoP Edge Cache (L1)(13px→13.9px)",
+        "Single-Flight Coalescer(13px→13.9px)",
+        "Consistent Hash Router(13px→13.9px)",
+        "Regional Cache Cluster (L2)(13px→13.9px)",
+        "Origin Metadata Service(13px→13.9px)",
+        "Invalidation Broadcaster(13px→13.9px)"
+      ],
+      "nodeFontSizes": {
+        "title": [
+          13
+        ],
+        "kind": [
+          9
+        ],
+        "metric": [
+          10
+        ],
+        "renderedTitle": [
+          13.9
+        ],
+        "renderedKind": [
+          9.6
+        ]
+      },
+      "edgeFontSizes": [
+        "9px→9.6px"
+      ],
+      "visibleEdgeLabelCount": 1,
+      "edgeLabels": [
+        {
+          "label": "segment request",
+          "size": 9,
+          "rendered": 9.6,
+          "box": {
+            "x": 88.5,
+            "y": 198.9,
+            "w": 79.2,
+            "h": 10.7,
+            "right": 167.7,
+            "bottom": 209.6
+          }
+        }
+      ],
+      "nodeNodeOverlaps": [],
+      "nodeEdgeOverlapCount": 23,
+      "nodeEdgeOverlapSample": [
+        {
+          "node": 0,
+          "edge": 0,
+          "nodeTitle": "Viewer Device",
+          "edgeLabel": "segment request",
+          "overlap": true,
+          "area": 5464.3,
+          "iw": 142.3,
+          "ih": 38.4
+        },
+        {
+          "node": 0,
+          "edge": 6,
+          "nodeTitle": "Viewer Device",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5464.3,
+          "iw": 142.3,
+          "ih": 38.4
+        },
+        {
+          "node": 0,
+          "edge": 7,
+          "nodeTitle": "Viewer Device",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 1900.8,
+          "iw": 49.5,
+          "ih": 38.4
+        },
+        {
+          "node": 1,
+          "edge": 0,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "segment request",
+          "overlap": true,
+          "area": 5450.1,
+          "iw": 142.3,
+          "ih": 38.3
+        },
+        {
+          "node": 1,
+          "edge": 1,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 6140.2,
+          "iw": 159.9,
+          "ih": 38.4
+        },
+        {
+          "node": 1,
+          "edge": 5,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 6140.2,
+          "iw": 159.9,
+          "ih": 38.4
+        },
+        {
+          "node": 1,
+          "edge": 6,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 6124.2,
+          "iw": 159.9,
+          "ih": 38.3
+        },
+        {
+          "node": 1,
+          "edge": 7,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 6949,
+          "iw": 90.6,
+          "ih": 76.7
+        },
+        {
+          "node": 2,
+          "edge": 1,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 6124.2,
+          "iw": 159.9,
+          "ih": 38.3
+        },
+        {
+          "node": 2,
+          "edge": 2,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 6140.2,
+          "iw": 159.9,
+          "ih": 38.4
+        },
+        {
+          "node": 2,
+          "edge": 5,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 10101.4,
+          "iw": 131.7,
+          "ih": 76.7
+        },
+        {
+          "node": 2,
+          "edge": 7,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 2983.6,
+          "iw": 38.9,
+          "ih": 76.7
+        }
+      ],
+      "edgeLabelOnNodeCount": 0,
+      "edgeLabelOnNodeSample": [],
+      "cardOverflow": [],
+      "clippedText": [
+        {
+          "node": "Viewer Device",
+          "text": "~2.4M req/s peak",
+          "scrollWidth": 88,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "PoP Edge Cache (L1)",
+          "text": "~78% hit, 1.8 ms p99",
+          "scrollWidth": 110,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Single-Flight Coalescer",
+          "text": "coordinator",
+          "scrollWidth": 68,
+          "clientWidth": 36,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Single-Flight Coalescer",
+          "text": "~12x duplicate suppression",
+          "scrollWidth": 143,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Consistent Hash Router",
+          "text": "~640 virtual nodes",
+          "scrollWidth": 99,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Regional Cache Cluster (L2)",
+          "text": "~94% cumulative hit ratio",
+          "scrollWidth": 137,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Origin Metadata Service",
+          "text": "service",
+          "scrollWidth": 43,
+          "clientWidth": 36,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Origin Metadata Service",
+          "text": "~0.6% of total traffic",
+          "scrollWidth": 121,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Invalidation Broadcaster",
+          "text": "~200k purge events/s burst",
+          "scrollWidth": 143,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        }
+      ],
+      "overflowingText": [],
+      "nodesOutsideCanvas": [],
+      "pathCrossings": [
+        {
+          "edge": 5,
+          "edgeLabel": "",
+          "node": 2,
+          "nodeTitle": "Single-Flight Coalescer",
+          "sampledHits": 23
+        },
+        {
+          "edge": 7,
+          "edgeLabel": "",
+          "node": 2,
+          "nodeTitle": "Single-Flight Coalescer",
+          "sampledHits": 23
+        },
+        {
+          "edge": 7,
+          "edgeLabel": "",
+          "node": 3,
+          "nodeTitle": "Consistent Hash Router",
+          "sampledHits": 23
+        }
+      ],
+      "pillOverlaps": [],
+      "staleLandscapeHintCount": 0,
+      "expandedHint": [
+        "Tap any node for details · Esc or the expand button to close"
+      ]
+    }
+  },
+  "desktop": {
+    "article1": {
+      "label": "desktop article 1",
+      "article": "Scaling Netflix's Edge Caching with a Tiered Cache Hierarchy",
+      "badge": "",
+      "step": "Step 1/4",
+      "viewport": {
+        "w": 1280,
+        "h": 800,
+        "dpr": 1
+      },
+      "canvasBox": {
+        "x": 298,
+        "y": 107.9,
+        "w": 684,
+        "h": 618,
+        "right": 982,
+        "bottom": 725.9
+      },
+      "transform": "translate(167.22px, 17.4124px) scale(0.965636)",
+      "scale": 0.965636,
+      "scroller": {
+        "box": {
+          "x": 281,
+          "y": 85,
+          "w": 718,
+          "h": 585,
+          "right": 999,
+          "bottom": 670
+        },
+        "scrollTop": 632,
+        "scrollHeight": 4043,
+        "clientHeight": 585
+      },
+      "canvasFullyVisible": false,
+      "nodeCount": 7,
+      "edgeCount": 8,
+      "nodeBoxes": [
+        {
+          "i": 0,
+          "title": "Viewer Device",
+          "box": {
+            "x": 488.4,
+            "y": 136.9,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 633.2,
+            "bottom": 206.4
+          },
+          "cardBox": {
+            "x": 488.4,
+            "y": 136.9,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 633.2,
+            "bottom": 206.4
+          }
+        },
+        {
+          "i": 1,
+          "title": "PoP Edge Cache (L1)",
+          "box": {
+            "x": 525.6,
+            "y": 235.4,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 670.4,
+            "bottom": 304.9
+          },
+          "cardBox": {
+            "x": 525.6,
+            "y": 235.4,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 670.4,
+            "bottom": 304.9
+          }
+        },
+        {
+          "i": 2,
+          "title": "Single-Flight Coalescer",
+          "box": {
+            "x": 478.7,
+            "y": 333.9,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 623.6,
+            "bottom": 403.4
+          },
+          "cardBox": {
+            "x": 478.7,
+            "y": 333.9,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 623.6,
+            "bottom": 403.4
+          }
+        },
+        {
+          "i": 3,
+          "title": "Consistent Hash Router",
+          "box": {
+            "x": 478.7,
+            "y": 432.4,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 623.6,
+            "bottom": 501.9
+          },
+          "cardBox": {
+            "x": 478.7,
+            "y": 432.4,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 623.6,
+            "bottom": 501.9
+          }
+        },
+        {
+          "i": 4,
+          "title": "Regional Cache Cluster (L2)",
+          "box": {
+            "x": 609.6,
+            "y": 530.9,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 754.4,
+            "bottom": 600.4
+          },
+          "cardBox": {
+            "x": 609.6,
+            "y": 530.9,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 754.4,
+            "bottom": 600.4
+          }
+        },
+        {
+          "i": 5,
+          "title": "Origin Metadata Service",
+          "box": {
+            "x": 609.6,
+            "y": 629.3,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 754.4,
+            "bottom": 698.9
+          },
+          "cardBox": {
+            "x": 609.6,
+            "y": 629.3,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 754.4,
+            "bottom": 698.9
+          }
+        },
+        {
+          "i": 6,
+          "title": "Invalidation Broadcaster",
+          "box": {
+            "x": 656.4,
+            "y": 136.9,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 801.3,
+            "bottom": 206.4
+          },
+          "cardBox": {
+            "x": 656.4,
+            "y": 136.9,
+            "w": 144.8,
+            "h": 69.5,
+            "right": 801.3,
+            "bottom": 206.4
+          }
+        }
+      ],
+      "nodeTitles": [
+        "Viewer Device(13px→12.6px)",
+        "PoP Edge Cache (L1)(13px→12.6px)",
+        "Single-Flight Coalescer(13px→12.6px)",
+        "Consistent Hash Router(13px→12.6px)",
+        "Regional Cache Cluster (L2)(13px→12.6px)",
+        "Origin Metadata Service(13px→12.6px)",
+        "Invalidation Broadcaster(13px→12.6px)"
+      ],
+      "nodeFontSizes": {
+        "title": [
+          13
+        ],
+        "kind": [
+          9
+        ],
+        "metric": [
+          10
+        ],
+        "renderedTitle": [
+          12.6
+        ],
+        "renderedKind": [
+          8.7
+        ]
+      },
+      "edgeFontSizes": [
+        "9px→8.7px"
+      ],
+      "visibleEdgeLabelCount": 1,
+      "edgeLabels": [
+        {
+          "label": "segment request",
+          "size": 9,
+          "rendered": 8.7,
+          "box": {
+            "x": 543.5,
+            "y": 215.8,
+            "w": 71.7,
+            "h": 9.7,
+            "right": 615.3,
+            "bottom": 225.4
+          }
+        }
+      ],
+      "nodeNodeOverlaps": [],
+      "nodeEdgeOverlapCount": 23,
+      "nodeEdgeOverlapSample": [
+        {
+          "node": 0,
+          "edge": 0,
+          "nodeTitle": "Viewer Device",
+          "edgeLabel": "segment request",
+          "overlap": true,
+          "area": 4485.7,
+          "iw": 128.9,
+          "ih": 34.8
+        },
+        {
+          "node": 0,
+          "edge": 6,
+          "nodeTitle": "Viewer Device",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4485.7,
+          "iw": 128.9,
+          "ih": 34.8
+        },
+        {
+          "node": 0,
+          "edge": 7,
+          "nodeTitle": "Viewer Device",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 1562.5,
+          "iw": 44.9,
+          "ih": 34.8
+        },
+        {
+          "node": 1,
+          "edge": 0,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "segment request",
+          "overlap": true,
+          "area": 4472.8,
+          "iw": 128.9,
+          "ih": 34.7
+        },
+        {
+          "node": 1,
+          "edge": 1,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5039,
+          "iw": 144.8,
+          "ih": 34.8
+        },
+        {
+          "node": 1,
+          "edge": 5,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5039,
+          "iw": 144.8,
+          "ih": 34.8
+        },
+        {
+          "node": 1,
+          "edge": 6,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5024.6,
+          "iw": 144.8,
+          "ih": 34.7
+        },
+        {
+          "node": 1,
+          "edge": 7,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5705.9,
+          "iw": 82.1,
+          "ih": 69.5
+        },
+        {
+          "node": 2,
+          "edge": 1,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5028,
+          "iw": 144.9,
+          "ih": 34.7
+        },
+        {
+          "node": 2,
+          "edge": 2,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5042.5,
+          "iw": 144.9,
+          "ih": 34.8
+        },
+        {
+          "node": 2,
+          "edge": 5,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 8291.4,
+          "iw": 119.3,
+          "ih": 69.5
+        },
+        {
+          "node": 2,
+          "edge": 7,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 2453.4,
+          "iw": 35.3,
+          "ih": 69.5
+        }
+      ],
+      "edgeLabelOnNodeCount": 0,
+      "edgeLabelOnNodeSample": [],
+      "cardOverflow": [],
+      "clippedText": [
+        {
+          "node": "Viewer Device",
+          "text": "~2.4M req/s peak",
+          "scrollWidth": 88,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "PoP Edge Cache (L1)",
+          "text": "~78% hit, 1.8 ms p99",
+          "scrollWidth": 110,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Single-Flight Coalescer",
+          "text": "coordinator",
+          "scrollWidth": 68,
+          "clientWidth": 36,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Single-Flight Coalescer",
+          "text": "~12x duplicate suppression",
+          "scrollWidth": 143,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Consistent Hash Router",
+          "text": "~640 virtual nodes",
+          "scrollWidth": 99,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Regional Cache Cluster (L2)",
+          "text": "~94% cumulative hit ratio",
+          "scrollWidth": 137,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Origin Metadata Service",
+          "text": "service",
+          "scrollWidth": 43,
+          "clientWidth": 36,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Origin Metadata Service",
+          "text": "~0.6% of total traffic",
+          "scrollWidth": 121,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Invalidation Broadcaster",
+          "text": "~200k purge events/s burst",
+          "scrollWidth": 143,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        }
+      ],
+      "overflowingText": [],
+      "nodesOutsideCanvas": [],
+      "pathCrossings": [
+        {
+          "edge": 5,
+          "edgeLabel": "",
+          "node": 2,
+          "nodeTitle": "Single-Flight Coalescer",
+          "sampledHits": 23
+        },
+        {
+          "edge": 7,
+          "edgeLabel": "",
+          "node": 2,
+          "nodeTitle": "Single-Flight Coalescer",
+          "sampledHits": 22
+        },
+        {
+          "edge": 7,
+          "edgeLabel": "",
+          "node": 3,
+          "nodeTitle": "Consistent Hash Router",
+          "sampledHits": 23
+        }
+      ],
+      "pillOverlaps": [],
+      "staleLandscapeHintCount": 0,
+      "expandedHint": []
+    }
+  },
+  "articles": [
+    {
+      "label": "mobile article 1",
+      "article": "Scaling Netflix's Edge Caching with a Tiered Cache Hierarchy",
+      "badge": "",
+      "step": "Step 1/4",
+      "viewport": {
+        "w": 390,
+        "h": 844,
+        "dpr": 1
+      },
+      "canvasBox": {
+        "x": 18,
+        "y": 107,
+        "w": 354,
+        "h": 598,
+        "right": 372,
+        "bottom": 705
+      },
+      "transform": "translate(7.81787px, 16.7835px) scale(0.934708)",
+      "scale": 0.934708,
+      "scroller": {
+        "box": {
+          "x": 1,
+          "y": 85,
+          "w": 388,
+          "h": 629,
+          "right": 389,
+          "bottom": 714
+        },
+        "scrollTop": 930,
+        "scrollHeight": 6014,
+        "clientHeight": 629
+      },
+      "canvasFullyVisible": true,
+      "nodeCount": 7,
+      "edgeCount": 8,
+      "nodeBoxes": [
+        {
+          "i": 0,
+          "title": "Viewer Device",
+          "box": {
+            "x": 48.3,
+            "y": 135,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 188.5,
+            "bottom": 202.3
+          },
+          "cardBox": {
+            "x": 48.3,
+            "y": 135,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 188.5,
+            "bottom": 202.3
+          }
+        },
+        {
+          "i": 1,
+          "title": "PoP Edge Cache (L1)",
+          "box": {
+            "x": 84.2,
+            "y": 230.3,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 224.4,
+            "bottom": 297.6
+          },
+          "cardBox": {
+            "x": 84.2,
+            "y": 230.3,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 224.4,
+            "bottom": 297.6
+          }
+        },
+        {
+          "i": 2,
+          "title": "Single-Flight Coalescer",
+          "box": {
+            "x": 38.9,
+            "y": 325.7,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 179.1,
+            "bottom": 393
+          },
+          "cardBox": {
+            "x": 38.9,
+            "y": 325.7,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 179.1,
+            "bottom": 393
+          }
+        },
+        {
+          "i": 3,
+          "title": "Consistent Hash Router",
+          "box": {
+            "x": 38.9,
+            "y": 421,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 179.1,
+            "bottom": 488.3
+          },
+          "cardBox": {
+            "x": 38.9,
+            "y": 421,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 179.1,
+            "bottom": 488.3
+          }
+        },
+        {
+          "i": 4,
+          "title": "Regional Cache Cluster (L2)",
+          "box": {
+            "x": 165.6,
+            "y": 516.4,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 305.8,
+            "bottom": 583.7
+          },
+          "cardBox": {
+            "x": 165.6,
+            "y": 516.4,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 305.8,
+            "bottom": 583.7
+          }
+        },
+        {
+          "i": 5,
+          "title": "Origin Metadata Service",
+          "box": {
+            "x": 165.6,
+            "y": 611.7,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 305.8,
+            "bottom": 679
+          },
+          "cardBox": {
+            "x": 165.6,
+            "y": 611.7,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 305.8,
+            "bottom": 679
+          }
+        },
+        {
+          "i": 6,
+          "title": "Invalidation Broadcaster",
+          "box": {
+            "x": 210.9,
+            "y": 135,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 351.1,
+            "bottom": 202.3
+          },
+          "cardBox": {
+            "x": 210.9,
+            "y": 135,
+            "w": 140.2,
+            "h": 67.3,
+            "right": 351.1,
+            "bottom": 202.3
+          }
+        }
+      ],
+      "nodeTitles": [
+        "Viewer Device(13px→12.2px)",
+        "PoP Edge Cache (L1)(13px→12.2px)",
+        "Single-Flight Coalescer(13px→12.2px)",
+        "Consistent Hash Router(13px→12.2px)",
+        "Regional Cache Cluster (L2)(13px→12.2px)",
+        "Origin Metadata Service(13px→12.2px)",
+        "Invalidation Broadcaster(13px→12.2px)"
+      ],
+      "nodeFontSizes": {
+        "title": [
+          13
+        ],
+        "kind": [
+          9
+        ],
+        "metric": [
+          10
+        ],
+        "renderedTitle": [
+          12.2
+        ],
+        "renderedKind": [
+          8.4
+        ]
+      },
+      "edgeFontSizes": [
+        "9px→8.4px"
+      ],
+      "visibleEdgeLabelCount": 1,
+      "edgeLabels": [
+        {
+          "label": "segment request",
+          "size": 9,
+          "rendered": 8.4,
+          "box": {
+            "x": 101.6,
+            "y": 211.4,
+            "w": 69.4,
+            "h": 9.3,
+            "right": 171.1,
+            "bottom": 220.7
+          }
+        }
+      ],
+      "nodeNodeOverlaps": [],
+      "nodeEdgeOverlapCount": 23,
+      "nodeEdgeOverlapSample": [
+        {
+          "node": 0,
+          "edge": 0,
+          "nodeTitle": "Viewer Device",
+          "edgeLabel": "segment request",
+          "overlap": true,
+          "area": 4205.8,
+          "iw": 124.8,
+          "ih": 33.7
+        },
+        {
+          "node": 0,
+          "edge": 6,
+          "nodeTitle": "Viewer Device",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4205.8,
+          "iw": 124.8,
+          "ih": 33.7
+        },
+        {
+          "node": 0,
+          "edge": 7,
+          "nodeTitle": "Viewer Device",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 1466,
+          "iw": 43.5,
+          "ih": 33.7
+        },
+        {
+          "node": 1,
+          "edge": 0,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "segment request",
+          "overlap": true,
+          "area": 4205.8,
+          "iw": 124.8,
+          "ih": 33.7
+        },
+        {
+          "node": 1,
+          "edge": 1,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4710.7,
+          "iw": 140.2,
+          "ih": 33.6
+        },
+        {
+          "node": 1,
+          "edge": 5,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4710.7,
+          "iw": 140.2,
+          "ih": 33.6
+        },
+        {
+          "node": 1,
+          "edge": 6,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4724.7,
+          "iw": 140.2,
+          "ih": 33.7
+        },
+        {
+          "node": 1,
+          "edge": 7,
+          "nodeTitle": "PoP Edge Cache (L1)",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5343.6,
+          "iw": 79.4,
+          "ih": 67.3
+        },
+        {
+          "node": 2,
+          "edge": 1,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4710.7,
+          "iw": 140.2,
+          "ih": 33.6
+        },
+        {
+          "node": 2,
+          "edge": 2,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 4724.7,
+          "iw": 140.2,
+          "ih": 33.7
+        },
+        {
+          "node": 2,
+          "edge": 5,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 7766.4,
+          "iw": 115.4,
+          "ih": 67.3
+        },
+        {
+          "node": 2,
+          "edge": 7,
+          "nodeTitle": "Single-Flight Coalescer",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 2294.9,
+          "iw": 34.1,
+          "ih": 67.3
+        }
+      ],
+      "edgeLabelOnNodeCount": 0,
+      "edgeLabelOnNodeSample": [],
+      "cardOverflow": [],
+      "clippedText": [
+        {
+          "node": "Viewer Device",
+          "text": "~2.4M req/s peak",
+          "scrollWidth": 88,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "PoP Edge Cache (L1)",
+          "text": "~78% hit, 1.8 ms p99",
+          "scrollWidth": 110,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Single-Flight Coalescer",
+          "text": "coordinator",
+          "scrollWidth": 68,
+          "clientWidth": 36,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Single-Flight Coalescer",
+          "text": "~12x duplicate suppression",
+          "scrollWidth": 143,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Consistent Hash Router",
+          "text": "~640 virtual nodes",
+          "scrollWidth": 99,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Regional Cache Cluster (L2)",
+          "text": "~94% cumulative hit ratio",
+          "scrollWidth": 137,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Origin Metadata Service",
+          "text": "service",
+          "scrollWidth": 43,
+          "clientWidth": 36,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Origin Metadata Service",
+          "text": "~0.6% of total traffic",
+          "scrollWidth": 121,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Invalidation Broadcaster",
+          "text": "~200k purge events/s burst",
+          "scrollWidth": 143,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        }
+      ],
+      "overflowingText": [],
+      "nodesOutsideCanvas": [],
+      "pathCrossings": [
+        {
+          "edge": 5,
+          "edgeLabel": "",
+          "node": 2,
+          "nodeTitle": "Single-Flight Coalescer",
+          "sampledHits": 23
+        },
+        {
+          "edge": 7,
+          "edgeLabel": "",
+          "node": 2,
+          "nodeTitle": "Single-Flight Coalescer",
+          "sampledHits": 22
+        },
+        {
+          "edge": 7,
+          "edgeLabel": "",
+          "node": 3,
+          "nodeTitle": "Consistent Hash Router",
+          "sampledHits": 23
+        }
+      ],
+      "pillOverlaps": [],
+      "staleLandscapeHintCount": 0,
+      "expandedHint": []
+    },
+    {
+      "label": "mobile article 2",
+      "article": "Sharding Uber's Geospatial Index for Live Supply Matching",
+      "badge": "",
+      "step": "Step 1/4",
+      "viewport": {
+        "w": 390,
+        "h": 844,
+        "dpr": 1
+      },
+      "canvasBox": {
+        "x": 18,
+        "y": 107.8,
+        "w": 354,
+        "h": 738,
+        "right": 372,
+        "bottom": 845.8
+      },
+      "transform": "translate(5.98222px, 188.68px) scale(0.715556)",
+      "scale": 0.715556,
+      "scroller": {
+        "box": {
+          "x": 1,
+          "y": 85,
+          "w": 388,
+          "h": 629,
+          "right": 389,
+          "bottom": 714
+        },
+        "scrollTop": 929,
+        "scrollHeight": 5907,
+        "clientHeight": 629
+      },
+      "canvasFullyVisible": false,
+      "nodeCount": 8,
+      "edgeCount": 9,
+      "nodeBoxes": [
+        {
+          "i": 0,
+          "title": "Driver Mobile Apps",
+          "box": {
+            "x": 208.6,
+            "y": 305,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 297.3,
+            "bottom": 356.5
+          },
+          "cardBox": {
+            "x": 208.6,
+            "y": 305,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 297.3,
+            "bottom": 356.5
+          }
+        },
+        {
+          "i": 1,
+          "title": "Location API Gateway",
+          "box": {
+            "x": 208.6,
+            "y": 378,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 297.3,
+            "bottom": 429.5
+          },
+          "cardBox": {
+            "x": 208.6,
+            "y": 378,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 297.3,
+            "bottom": 429.5
+          }
+        },
+        {
+          "i": 2,
+          "title": "Geo Shard Router",
+          "box": {
+            "x": 34,
+            "y": 451,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 122.7,
+            "bottom": 502.5
+          },
+          "cardBox": {
+            "x": 34,
+            "y": 451,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 122.7,
+            "bottom": 502.5
+          }
+        },
+        {
+          "i": 3,
+          "title": "H3 Cell Index Service",
+          "box": {
+            "x": 101.3,
+            "y": 524,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 190,
+            "bottom": 575.5
+          },
+          "cardBox": {
+            "x": 101.3,
+            "y": 524,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 190,
+            "bottom": 575.5
+          }
+        },
+        {
+          "i": 4,
+          "title": "Core Cell Shard",
+          "box": {
+            "x": 161.4,
+            "y": 597,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 250.1,
+            "bottom": 648.5
+          },
+          "cardBox": {
+            "x": 161.4,
+            "y": 597,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 250.1,
+            "bottom": 648.5
+          }
+        },
+        {
+          "i": 5,
+          "title": "Hot-Cell Sub-shard",
+          "box": {
+            "x": 267.3,
+            "y": 597,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 356,
+            "bottom": 648.5
+          },
+          "cardBox": {
+            "x": 267.3,
+            "y": 597,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 356,
+            "bottom": 648.5
+          }
+        },
+        {
+          "i": 6,
+          "title": "Hot-Cell Rebalancer",
+          "box": {
+            "x": 139.9,
+            "y": 451,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 228.6,
+            "bottom": 502.5
+          },
+          "cardBox": {
+            "x": 139.9,
+            "y": 451,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 228.6,
+            "bottom": 502.5
+          }
+        },
+        {
+          "i": 7,
+          "title": "Cell Registry Cache",
+          "box": {
+            "x": 34,
+            "y": 378,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 122.7,
+            "bottom": 429.5
+          },
+          "cardBox": {
+            "x": 34,
+            "y": 378,
+            "w": 88.7,
+            "h": 51.5,
+            "right": 122.7,
+            "bottom": 429.5
+          }
+        }
+      ],
+      "nodeTitles": [
+        "Driver Mobile Apps(13px→9.3px)",
+        "Location API Gateway(13px→9.3px)",
+        "Geo Shard Router(13px→9.3px)",
+        "H3 Cell Index Service(13px→9.3px)",
+        "Core Cell Shard(13px→9.3px)",
+        "Hot-Cell Sub-shard(13px→9.3px)",
+        "Hot-Cell Rebalancer(13px→9.3px)",
+        "Cell Registry Cache(13px→9.3px)"
+      ],
+      "nodeFontSizes": {
+        "title": [
+          13
+        ],
+        "kind": [
+          9
+        ],
+        "metric": [
+          10
+        ],
+        "renderedTitle": [
+          9.3
+        ],
+        "renderedKind": [
+          6.4
+        ]
+      },
+      "edgeFontSizes": [
+        "9px→6.4px"
+      ],
+      "visibleEdgeLabelCount": 2,
+      "edgeLabels": [
+        {
+          "label": "location ping",
+          "size": 9,
+          "rendered": 6.4,
+          "box": {
+            "x": 229.9,
+            "y": 363.5,
+            "w": 46.1,
+            "h": 7.2,
+            "right": 276,
+            "bottom": 370.6
+          }
+        },
+        {
+          "label": "accepted location upsert",
+          "size": 9,
+          "rendered": 6.4,
+          "box": {
+            "x": 123.2,
+            "y": 436.5,
+            "w": 85,
+            "h": 7.2,
+            "right": 208.2,
+            "bottom": 443.6
+          }
+        }
+      ],
+      "nodeNodeOverlaps": [],
+      "nodeEdgeOverlapCount": 23,
+      "nodeEdgeOverlapSample": [
+        {
+          "node": 0,
+          "edge": 0,
+          "nodeTitle": "Driver Mobile Apps",
+          "edgeLabel": "location ping",
+          "overlap": true,
+          "area": 2279.6,
+          "iw": 88.7,
+          "ih": 25.7
+        },
+        {
+          "node": 1,
+          "edge": 0,
+          "nodeTitle": "Location API Gateway",
+          "edgeLabel": "location ping",
+          "overlap": true,
+          "area": 2288.5,
+          "iw": 88.7,
+          "ih": 25.8
+        },
+        {
+          "node": 1,
+          "edge": 1,
+          "nodeTitle": "Location API Gateway",
+          "edgeLabel": "accepted location upsert",
+          "overlap": true,
+          "area": 2279.6,
+          "iw": 88.7,
+          "ih": 25.7
+        },
+        {
+          "node": 1,
+          "edge": 5,
+          "nodeTitle": "Location API Gateway",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 1470,
+          "iw": 57.2,
+          "ih": 25.7
+        },
+        {
+          "node": 1,
+          "edge": 6,
+          "nodeTitle": "Location API Gateway",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 2279.6,
+          "iw": 88.7,
+          "ih": 25.7
+        },
+        {
+          "node": 2,
+          "edge": 1,
+          "nodeTitle": "Geo Shard Router",
+          "edgeLabel": "accepted location upsert",
+          "overlap": true,
+          "area": 2288.5,
+          "iw": 88.7,
+          "ih": 25.8
+        },
+        {
+          "node": 2,
+          "edge": 2,
+          "nodeTitle": "Geo Shard Router",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 956,
+          "iw": 37.2,
+          "ih": 25.7
+        },
+        {
+          "node": 2,
+          "edge": 7,
+          "nodeTitle": "Geo Shard Router",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 956,
+          "iw": 37.2,
+          "ih": 25.7
+        },
+        {
+          "node": 2,
+          "edge": 8,
+          "nodeTitle": "Geo Shard Router",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 2288.5,
+          "iw": 88.7,
+          "ih": 25.8
+        },
+        {
+          "node": 3,
+          "edge": 2,
+          "nodeTitle": "H3 Cell Index Service",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 956,
+          "iw": 37.2,
+          "ih": 25.7
+        },
+        {
+          "node": 3,
+          "edge": 3,
+          "nodeTitle": "H3 Cell Index Service",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 1145.5,
+          "iw": 44.4,
+          "ih": 25.8
+        },
+        {
+          "node": 3,
+          "edge": 7,
+          "nodeTitle": "H3 Cell Index Service",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 2279.6,
+          "iw": 88.7,
+          "ih": 25.7
+        }
+      ],
+      "edgeLabelOnNodeCount": 0,
+      "edgeLabelOnNodeSample": [],
+      "cardOverflow": [],
+      "clippedText": [
+        {
+          "node": "Driver Mobile Apps",
+          "text": "client",
+          "scrollWidth": 37,
+          "clientWidth": 34,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Driver Mobile Apps",
+          "text": "~1.2M pings/s",
+          "scrollWidth": 71,
+          "clientWidth": 56,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Location API Gateway",
+          "text": "~60k pings/s per node",
+          "scrollWidth": 115,
+          "clientWidth": 56,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Geo Shard Router",
+          "text": "coordinator",
+          "scrollWidth": 68,
+          "clientWidth": 34,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Geo Shard Router",
+          "text": "~0.3 ms mapping lookup",
+          "scrollWidth": 121,
+          "clientWidth": 56,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "H3 Cell Index Service",
+          "text": "service",
+          "scrollWidth": 43,
+          "clientWidth": 34,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "H3 Cell Index Service",
+          "text": "~7-19 cells per query",
+          "scrollWidth": 115,
+          "clientWidth": 56,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Core Cell Shard",
+          "text": "database",
+          "scrollWidth": 50,
+          "clientWidth": 34,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Core Cell Shard",
+          "text": "~40k writes/s ceiling",
+          "scrollWidth": 115,
+          "clientWidth": 56,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Hot-Cell Sub-shard",
+          "text": "database",
+          "scrollWidth": 50,
+          "clientWidth": 34,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Hot-Cell Sub-shard",
+          "text": "~8x write headroom",
+          "scrollWidth": 99,
+          "clientWidth": 56,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Hot-Cell Rebalancer",
+          "text": "worker",
+          "scrollWidth": 37,
+          "clientWidth": 34,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Hot-Cell Rebalancer",
+          "text": "~90s split completion",
+          "scrollWidth": 115,
+          "clientWidth": 56,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Cell Registry Cache",
+          "text": "~99.99% cache hit",
+          "scrollWidth": 93,
+          "clientWidth": 56,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        }
+      ],
+      "overflowingText": [],
+      "nodesOutsideCanvas": [],
+      "pathCrossings": [
+        {
+          "edge": 4,
+          "edgeLabel": "",
+          "node": 4,
+          "nodeTitle": "Core Cell Shard",
+          "sampledHits": 21
+        },
+        {
+          "edge": 5,
+          "edgeLabel": "",
+          "node": 6,
+          "nodeTitle": "Hot-Cell Rebalancer",
+          "sampledHits": 23
+        },
+        {
+          "edge": 6,
+          "edgeLabel": "",
+          "node": 6,
+          "nodeTitle": "Hot-Cell Rebalancer",
+          "sampledHits": 23
+        }
+      ],
+      "pillOverlaps": [],
+      "staleLandscapeHintCount": 0,
+      "expandedHint": []
+    },
+    {
+      "label": "mobile article 3",
+      "article": "Strongly Coordinated State with Cloudflare Durable Objects",
+      "badge": "",
+      "step": "Step 1/3",
+      "viewport": {
+        "w": 390,
+        "h": 844,
+        "dpr": 1
+      },
+      "canvasBox": {
+        "x": 18,
+        "y": 107.9,
+        "w": 354,
+        "h": 598,
+        "right": 372,
+        "bottom": 705.9
+      },
+      "transform": "translate(2.08642px, 48.5556px) scale(0.993827)",
+      "scale": 0.993827,
+      "scroller": {
+        "box": {
+          "x": 1,
+          "y": 85,
+          "w": 388,
+          "h": 629,
+          "right": 389,
+          "bottom": 714
+        },
+        "scrollTop": 924,
+        "scrollHeight": 5875,
+        "clientHeight": 629
+      },
+      "canvasFullyVisible": true,
+      "nodeCount": 7,
+      "edgeCount": 7,
+      "nodeBoxes": [
+        {
+          "i": 0,
+          "title": "Browser / Game Client",
+          "box": {
+            "x": 34,
+            "y": 168.4,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 183.1,
+            "bottom": 240
+          },
+          "cardBox": {
+            "x": 34,
+            "y": 168.4,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 183.1,
+            "bottom": 240
+          }
+        },
+        {
+          "i": 1,
+          "title": "Edge WebSocket Endpoint",
+          "box": {
+            "x": 34,
+            "y": 269.8,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 183.1,
+            "bottom": 341.3
+          },
+          "cardBox": {
+            "x": 34,
+            "y": 269.8,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 183.1,
+            "bottom": 341.3
+          }
+        },
+        {
+          "i": 2,
+          "title": "Global Object Router",
+          "box": {
+            "x": 34,
+            "y": 371.2,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 183.1,
+            "bottom": 442.7
+          },
+          "cardBox": {
+            "x": 34,
+            "y": 371.2,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 183.1,
+            "bottom": 442.7
+          }
+        },
+        {
+          "i": 3,
+          "title": "Room Durable Object",
+          "box": {
+            "x": 43.9,
+            "y": 472.5,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 193,
+            "bottom": 544.1
+          },
+          "cardBox": {
+            "x": 43.9,
+            "y": 472.5,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 193,
+            "bottom": 544.1
+          }
+        },
+        {
+          "i": 4,
+          "title": "Colocated Transactional Storage",
+          "box": {
+            "x": 34,
+            "y": 573.9,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 183.1,
+            "bottom": 645.5
+          },
+          "cardBox": {
+            "x": 34,
+            "y": 573.9,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 183.1,
+            "bottom": 645.5
+          }
+        },
+        {
+          "i": 5,
+          "title": "Object Alarms",
+          "box": {
+            "x": 206.9,
+            "y": 371.2,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 356,
+            "bottom": 442.7
+          },
+          "cardBox": {
+            "x": 206.9,
+            "y": 371.2,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 356,
+            "bottom": 442.7
+          }
+        },
+        {
+          "i": 6,
+          "title": "Peer Region Replica",
+          "box": {
+            "x": 206.9,
+            "y": 573.9,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 356,
+            "bottom": 645.5
+          },
+          "cardBox": {
+            "x": 206.9,
+            "y": 573.9,
+            "w": 149.1,
+            "h": 71.6,
+            "right": 356,
+            "bottom": 645.5
+          }
+        }
+      ],
+      "nodeTitles": [
+        "Browser / Game Client(13px→12.9px)",
+        "Edge WebSocket Endpoint(13px→12.9px)",
+        "Global Object Router(13px→12.9px)",
+        "Room Durable Object(13px→12.9px)",
+        "Colocated Transactional Storage(13px→12.9px)",
+        "Object Alarms(13px→12.9px)",
+        "Peer Region Replica(13px→12.9px)"
+      ],
+      "nodeFontSizes": {
+        "title": [
+          13
+        ],
+        "kind": [
+          9
+        ],
+        "metric": [
+          10
+        ],
+        "renderedTitle": [
+          12.9
+        ],
+        "renderedKind": [
+          8.9
+        ]
+      },
+      "edgeFontSizes": [
+        "9px→8.9px"
+      ],
+      "visibleEdgeLabelCount": 2,
+      "edgeLabels": [
+        {
+          "label": "WebSocket connect",
+          "size": 9,
+          "rendered": 8.9,
+          "box": {
+            "x": 65.2,
+            "y": 249.6,
+            "w": 84.6,
+            "h": 9.9,
+            "right": 149.9,
+            "bottom": 259.6
+          }
+        },
+        {
+          "label": "resolve object ID",
+          "size": 9,
+          "rendered": 8.9,
+          "box": {
+            "x": 66.7,
+            "y": 351,
+            "w": 83.7,
+            "h": 9.9,
+            "right": 150.4,
+            "bottom": 360.9
+          }
+        }
+      ],
+      "nodeNodeOverlaps": [],
+      "nodeEdgeOverlapCount": 16,
+      "nodeEdgeOverlapSample": [
+        {
+          "node": 0,
+          "edge": 0,
+          "nodeTitle": "Browser / Game Client",
+          "edgeLabel": "WebSocket connect",
+          "overlap": true,
+          "area": 5337.8,
+          "iw": 149.1,
+          "ih": 35.8
+        },
+        {
+          "node": 1,
+          "edge": 0,
+          "nodeTitle": "Edge WebSocket Endpoint",
+          "edgeLabel": "WebSocket connect",
+          "overlap": true,
+          "area": 5337.8,
+          "iw": 149.1,
+          "ih": 35.8
+        },
+        {
+          "node": 1,
+          "edge": 1,
+          "nodeTitle": "Edge WebSocket Endpoint",
+          "edgeLabel": "resolve object ID",
+          "overlap": true,
+          "area": 5322.9,
+          "iw": 149.1,
+          "ih": 35.7
+        },
+        {
+          "node": 2,
+          "edge": 1,
+          "nodeTitle": "Global Object Router",
+          "edgeLabel": "resolve object ID",
+          "overlap": true,
+          "area": 5322.9,
+          "iw": 149.1,
+          "ih": 35.7
+        },
+        {
+          "node": 2,
+          "edge": 2,
+          "nodeTitle": "Global Object Router",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5337.8,
+          "iw": 149.1,
+          "ih": 35.8
+        },
+        {
+          "node": 2,
+          "edge": 5,
+          "nodeTitle": "Global Object Router",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5337.8,
+          "iw": 149.1,
+          "ih": 35.8
+        },
+        {
+          "node": 3,
+          "edge": 2,
+          "nodeTitle": "Room Durable Object",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5337.8,
+          "iw": 149.1,
+          "ih": 35.8
+        },
+        {
+          "node": 3,
+          "edge": 3,
+          "nodeTitle": "Room Durable Object",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5337.8,
+          "iw": 149.1,
+          "ih": 35.8
+        },
+        {
+          "node": 3,
+          "edge": 4,
+          "nodeTitle": "Room Durable Object",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5337.8,
+          "iw": 149.1,
+          "ih": 35.8
+        },
+        {
+          "node": 3,
+          "edge": 5,
+          "nodeTitle": "Room Durable Object",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5337.8,
+          "iw": 149.1,
+          "ih": 35.8
+        },
+        {
+          "node": 3,
+          "edge": 6,
+          "nodeTitle": "Room Durable Object",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 282.8,
+          "iw": 7.9,
+          "ih": 35.8
+        },
+        {
+          "node": 4,
+          "edge": 3,
+          "nodeTitle": "Colocated Transactional Storage",
+          "edgeLabel": "",
+          "overlap": true,
+          "area": 5337.8,
+          "iw": 149.1,
+          "ih": 35.8
+        }
+      ],
+      "edgeLabelOnNodeCount": 0,
+      "edgeLabelOnNodeSample": [],
+      "cardOverflow": [],
+      "clippedText": [
+        {
+          "node": "Global Object Router",
+          "text": "coordinator",
+          "scrollWidth": 68,
+          "clientWidth": 36,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Global Object Router",
+          "text": "~30s migration window",
+          "scrollWidth": 115,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Room Durable Object",
+          "text": "service",
+          "scrollWidth": 43,
+          "clientWidth": 36,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Room Durable Object",
+          "text": "20k events/s per object",
+          "scrollWidth": 126,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Colocated Transactional Storage",
+          "text": "database",
+          "scrollWidth": 50,
+          "clientWidth": 36,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Colocated Transactional Storage",
+          "text": "~6 ms p50 commit",
+          "scrollWidth": 88,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Object Alarms",
+          "text": "~100k alarms/s fleet-wide",
+          "scrollWidth": 137,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Peer Region Replica",
+          "text": "service",
+          "scrollWidth": 43,
+          "clientWidth": 36,
+          "fontSize": 9,
+          "overflowX": "hidden"
+        },
+        {
+          "node": "Peer Region Replica",
+          "text": "<50 ms replication lag",
+          "scrollWidth": 121,
+          "clientWidth": 80,
+          "fontSize": 10,
+          "overflowX": "hidden"
+        }
+      ],
+      "overflowingText": [],
+      "nodesOutsideCanvas": [],
+      "pathCrossings": [],
+      "pillOverlaps": [],
+      "staleLandscapeHintCount": 0,
+      "expandedHint": []
+    }
+  ],
+  "errors": []
+}

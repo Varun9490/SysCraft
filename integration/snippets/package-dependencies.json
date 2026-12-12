@@ -1,0 +1,26 @@
+{
+  "dependencies": {
+    "@xyflow/react": "^12.4.4",
+    "clsx": "^2.1.1",
+    "dagre": "^0.8.5",
+    "dexie": "^4.0.10",
+    "framer-motion": "^11.15.0",
+    "lucide-react": "^0.469.0",
+    "tailwind-merge": "^2.6.0",
+    "zod": "^3.24.1",
+    "zustand": "^5.0.2"
+  },
+  "devDependencies": {
+    "@types/dagre": "^0.7.52"
+  },
+  "optionalAndroidDependencies": {
+    "@capacitor/core": "^8",
+    "@capacitor/cli": "^8",
+    "@capacitor/android": "^8",
+    "@capacitor/local-notifications": "^8",
+    "@capacitor/haptics": "^8",
+    "@capacitor/status-bar": "^8",
+    "@capacitor/splash-screen": "^8",
+    "@capacitor/preferences": "^8"
+  }
+}

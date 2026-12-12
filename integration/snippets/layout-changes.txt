@@ -1,0 +1,21 @@
+IMPORT THESE IN src/app/layout.tsx
+---------------------------------
+import "@xyflow/react/dist/style.css";   // must come before ./catchup.css
+import "./catchup.css";
+import { NativeEntry } from "@/components/catchup/NativeEntry";
+import { SiteShellGate } from "@/components/catchup/SiteShellGate";
+
+ADD THESE INSIDE <body>
+-----------------------
+<NativeEntry />                              {/* redirects Capacitor WebView "/" -> "/catchup.html" */}
+<SiteShellGate>
+  {/* host-only global dock / launcher / onboarding overlays */}
+</SiteShellGate>
+
+NOTES
+-----
+- If the host has no floating global UI, SiteShellGate can be omitted.
+- Keep each page's own <main>; the copied layout.tsx at src/app/catchup/layout.tsx
+  only supplies metadata and does not add a landmark.
+- The route page.tsx already uses next/dynamic with ssr:false — do not convert it
+  to a regular import, or React Flow/Dexie/Capacitor will run during prerender.

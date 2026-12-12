@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { GUIDED_LABS } from "@/data/guidedLabs";
 import { SEED_RESOURCE_IDS } from "@/data/seedResources";
+import {
+  GuidedLabSchema,
+  isLabChaosConfigValid,
+} from "@/types/challenges";
 
 /**
  * Structural guards for the guided labs. The grader matches canvas nodes by
@@ -138,5 +142,77 @@ describe("guided labs", () => {
     for (const stage of lab?.stages ?? []) {
       expect(stage.instructionsMarkdown.length, `${lab?.id}/${stage.id}`).toBeGreaterThan(400);
     }
+  });
+
+  it("keeps every lab id stable while extending content", () => {
+    const expectedIds = [
+      "bitly-url-shortener",
+      "pastebin-service",
+      "youtube-upload-playback",
+      "whatsapp-chat",
+      "twitter-timeline",
+      "instagram-feed",
+      "bookmyshow-ticketing",
+      "razorpay-payments",
+      "uber-matching",
+      "netflix-streaming",
+      "search-autocomplete",
+      "dynamodb-from-scratch",
+      "notification-platform",
+      "dropbox-file-sync",
+      "distributed-rate-limiter",
+      "agentic-rag-support",
+    ];
+    expect(GUIDED_LABS.map((lab) => lab.id)).toEqual(expectedIds);
+  });
+
+  it("declares bounded, validated chaos knobs for every lab", () => {
+    for (const lab of GUIDED_LABS) {
+      expect(isLabChaosConfigValid(lab), `${lab.id} chaos config`).toBe(true);
+      expect(GuidedLabSchema.safeParse(lab).success, `${lab.id} schema`).toBe(true);
+    }
+    const first = GUIDED_LABS[0];
+    expect(
+      GuidedLabSchema.safeParse({ ...first, chaosMultiplier: 99 }).success,
+    ).toBe(false);
+    expect(
+      GuidedLabSchema.safeParse({ ...first, chaosDurationSeconds: 3601 }).success,
+    ).toBe(false);
+    expect(
+      GuidedLabSchema.safeParse({ ...first, chaosDurationSeconds: 5 }).success,
+    ).toBe(false);
+  });
+
+  it("requires measured evidence in every lab's grading policy", () => {
+    for (const lab of GUIDED_LABS) {
+      expect(lab.gradingPolicy.minLoadFraction, `${lab.id} load`).toBeGreaterThan(0);
+      expect(lab.gradingPolicy.minSloDurationSeconds, `${lab.id} duration`).toBeGreaterThan(0);
+      expect(lab.gradingPolicy.minEvidenceTicks, `${lab.id} evidence`).toBeGreaterThan(0);
+    }
+  });
+
+  it("enforces a breach → recovery trajectory for every lab", () => {
+    for (const lab of GUIDED_LABS) {
+      expect(lab.gradingPolicy.requireTrajectory, `${lab.id} trajectory`).toBe(true);
+      expect(GuidedLabSchema.safeParse(lab).success, `${lab.id} schema`).toBe(true);
+      const chaosStages = lab.stages.filter((stage) => stage.kind === "chaos");
+      expect(chaosStages.length, `${lab.id} chaos stage`).toBeGreaterThan(0);
+      for (const stage of chaosStages) {
+        expect(stage.gradingRules.length, `${lab.id}/${stage.id} chaos rule`).toBeGreaterThan(0);
+      }
+      // No graded stage may opt out of the full evidence policy.
+      for (const stage of lab.stages) {
+        for (const rule of stage.gradingRules) {
+          expect(rule.evidencePolicy, `${lab.id}/${rule.id}`).not.toBe("structural");
+        }
+      }
+    }
+    const first = GUIDED_LABS[0];
+    expect(
+      GuidedLabSchema.safeParse({
+        ...first,
+        gradingPolicy: { ...first.gradingPolicy, requireTrajectory: false },
+      }).success,
+    ).toBe(false);
   });
 });

@@ -92,7 +92,7 @@ export function EncyclopediaPageContent() {
             <span className="eyebrow">
               <ShinyText text="Visual almanac" />
             </span>
-            <h1 className="mt-6 text-4xl font-semibold leading-[1.05] tracking-tighter text-content md:text-5xl">
+            <h1 className="mt-6 text-4xl font-medium leading-[1.02] tracking-[-0.025em] text-content md:text-5xl">
               <BlurText text="The system design" />
               <br />
               <BlurText text="encyclopedia" delay={110} />
@@ -102,37 +102,39 @@ export function EncyclopediaPageContent() {
               quizzes, and {totals.interactives} interactive algorithm visualizations — plus hands-on walkthroughs for
               every infrastructure primitive in the canvas.
             </p>
-            <div className="mt-6 flex flex-wrap items-center gap-3">
+            <div className="mt-6 flex flex-wrap items-center gap-6">
               <Link
                 href="/wiki/primitives"
-                className="group inline-flex items-center gap-2 rounded-full border border-brass/40 bg-brass/10 px-4 py-2 text-[13px] font-semibold text-brass-bright transition-colors hover:border-brass/70 hover:bg-brass/20"
+                className="group inline-flex items-center gap-2 border-b border-brass/60 pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-brass transition-colors hover:text-brass-bright"
               >
                 Browse {SEED_RESOURCES.length} infrastructure primitives
-                <ArrowRight size={14} className="transition-transform group-hover:translate-x-0.5" />
+                <ArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" />
               </Link>
               <Link
                 href="/wiki/graph"
-                className="group inline-flex items-center gap-2 rounded-full border border-zinc-700 px-4 py-2 text-[13px] font-medium text-content-secondary transition-colors hover:border-zinc-500 hover:text-content"
+                className="group inline-flex items-center gap-2 border-b border-line-strong pb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-content-secondary transition-colors hover:text-content"
               >
-                <Sparkles size={13} />
+                <Sparkles size={12} />
                 See the knowledge graph
               </Link>
             </div>
           </AnimatedSection>
 
           <AnimatedSection delay={0.1} className="lg:col-span-5">
-            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line/70 bg-line/60">
+            <div className="grid grid-cols-2 border-l border-t border-line/70">
               {[
                 { label: "Concept modules", value: ENCYCLOPEDIA_MODULES.length },
                 { label: "Flashcards", value: totals.flashcards },
                 { label: "Quiz questions", value: totals.questions },
                 { label: "Interactive visuals", value: totals.interactives },
               ].map((stat) => (
-                <div key={stat.label} className="bg-app/70 px-5 py-4">
-                  <p className="text-2xl font-semibold tracking-tight text-content">
+                <div key={stat.label} className="border-b border-r border-line/70 bg-app/30 px-5 py-4">
+                  <p className="font-display text-3xl leading-none tracking-tight text-content">
                     <CountUp to={stat.value} />
                   </p>
-                  <p className="mt-1 text-[10px] uppercase tracking-[0.14em] text-content-tertiary">{stat.label}</p>
+                  <p className="mt-2 font-mono text-[9px] uppercase tracking-[0.16em] text-content-tertiary">
+                    {stat.label}
+                  </p>
                 </div>
               ))}
             </div>
@@ -142,12 +144,12 @@ export function EncyclopediaPageContent() {
 
       <section className="section-container pb-10">
         <AnimatedSection delay={0.15}>
-          <div className="rounded-2xl border border-zinc-800/80 bg-zinc-900/30 p-6">
-            <div className="mb-4 flex items-center gap-2">
-              <GraduationCap size={16} className="text-violet-300" />
-              <h2 className="text-[14px] font-semibold text-zinc-100">Your skill map</h2>
-              <span className="text-[12px] text-zinc-500">
-                — skills unlock as you review flashcards. Click one to start reading.
+          <div className="border border-line/70 bg-app/25 p-6">
+            <div className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <GraduationCap size={15} className="self-center text-brass" />
+              <h2 className="text-[17px] leading-none text-content">Your skill map</h2>
+              <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-content-tertiary">
+                Skills unlock as you review flashcards. Click one to start reading.
               </span>
             </div>
             <SkillConstellation onSelectModule={(moduleId) => router.push(`/wiki/${moduleId}`)} />
@@ -165,7 +167,7 @@ export function EncyclopediaPageContent() {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search concepts, e.g. “consistent hashing”…"
                 aria-label="Search concepts"
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/70 py-2.5 pl-10 pr-4 text-[13.5px] text-zinc-200 outline-none transition-colors placeholder:text-zinc-600 focus:border-zinc-600"
+                className="w-full border border-line bg-app/40 py-2.5 pl-10 pr-4 text-[13.5px] text-content outline-none transition-colors placeholder:text-content-tertiary focus:border-brass/50"
               />
             </div>
 
@@ -181,20 +183,20 @@ export function EncyclopediaPageContent() {
                     key={option.id}
                     type="button"
                     onClick={() => setFilter(option.id)}
-                    className={`relative rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors ${
-                      active ? "text-ink" : "text-content-secondary hover:text-content"
+                    className={`relative px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] transition-colors ${
+                      active ? "text-brass" : "text-content-secondary hover:text-content"
                     }`}
                   >
                     {active && (
                       <motion.span
                         layoutId="encyclopedia-filter-pill"
-                        className="absolute inset-0 rounded-full bg-brass"
+                        className="absolute inset-x-0 bottom-0 h-px bg-brass"
                         transition={{ type: "spring", stiffness: 400, damping: 34 }}
                       />
                     )}
                     <span className="relative">
                       {option.label}
-                      <span className={`ml-1.5 text-[11px] tabular-nums ${active ? "text-ink/70" : "text-content-tertiary"}`}>
+                      <span className={`ml-1.5 text-[10px] tabular-nums ${active ? "text-brass/70" : "text-content-tertiary"}`}>
                         {count}
                       </span>
                     </span>

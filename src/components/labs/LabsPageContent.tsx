@@ -3,11 +3,12 @@
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { SPRING, useMotionSafety } from "@/components/ui/motion/primitives";
 import { ArrowRight, Clock, Gauge, Layers, Wallet, X } from "@/components/ui/icons";
 import { WorkspaceSkeleton } from "@/components/ui/WorkspaceSkeleton";
+import { WarRoom } from "@/components/labs/WarRoom";
 import { AnimatedSection, StaggerContainer, StaggerItem } from "@/components/ui/AnimatedSection";
 import { DifficultyBadge, type LabDifficulty } from "@/components/ui/Badge";
 import { GlowCard } from "@/components/ui/GlowCard";
@@ -16,7 +17,7 @@ import { GUIDED_LABS } from "@/data/guidedLabs";
 import { getCompanyBrand } from "@/data/companyBrands";
 import { formatRps, labCleanTitle, labExcerpt } from "@/data/labMeta";
 import type { GuidedLab } from "@/types/challenges";
-import { useLearningStore } from "@/store/useLearningStore";
+import { labProgressForVisit, useHydratedLearning, useLearningStore } from "@/store/useLearningStore";
 import { PLATFORM_LABS } from "@/learning/platform/labCatalog";
 
 const PLATFORM_LAB_BY_ID = new Map(PLATFORM_LABS.map((lab) => [lab.labId, lab]));
@@ -51,7 +52,7 @@ const LABS_HERO_GEOMETRY_CLASS = "h-[432px] md:h-[488px] lg:h-[384px]";
 const LABS_HERO_GRID_CLASS = "grid gap-8 lg:grid-cols-12 lg:items-end";
 const LABS_HERO_EYEBROW_CLASS = "block h-[27px] overflow-hidden";
 const LABS_HERO_TITLE_CLASS =
-  "mt-6 h-[76px] overflow-hidden text-4xl font-semibold leading-[1.05] tracking-tighter text-content md:h-[101px] md:text-5xl";
+  "mt-6 h-[76px] overflow-hidden text-4xl font-medium leading-[1.05] tracking-tighter text-content md:h-[101px] md:text-5xl";
 const LABS_HERO_COPY_CLASS =
   "mt-5 line-clamp-3 h-[74px] overflow-hidden max-w-2xl text-[15px] leading-relaxed text-content-secondary";
 const LABS_HERO_FILTERS_CLASS =
@@ -61,7 +62,7 @@ const LABS_GRID_CLASS = "grid gap-5 md:grid-cols-2";
 const LABS_CARD_GEOMETRY_CLASS =
   "h-[460px] sm:h-[420px] md:h-[460px] lg:h-[420px] xl:h-[420px]";
 const LABS_STATS_SECTION_CLASS =
-  "mt-12 grid gap-y-6 rounded-2xl border border-line/70 bg-app/40 p-6 sm:grid-cols-4 sm:divide-x sm:divide-line/60";
+  "mt-12 grid gap-y-6 border-y border-line/70 bg-app/25 p-6 sm:grid-cols-4 sm:divide-x sm:divide-line/60";
 // Live text is 28 + 4 + 16.5 = 48.5px; the skeleton uses the identical box.
 const LABS_STATS_CHILD_CLASS = "h-[49px] sm:px-6 sm:first:pl-0 sm:last:pr-0";
 const LABS_FALLBACK_CARD_COUNT = CONTENT_SUMMARY.labs;
@@ -78,8 +79,8 @@ function readableExcerpt(lab: GuidedLab): string {
 }
 
 /**
- * War Room is the live workspace with the existing IncidentArena opened on
- * mount — never a placeholder panel. The client-only dynamic boundary keeps
+ * War Room is the live workspace with the deterministic incident panel opened
+ * on mount — never a placeholder. The client-only dynamic boundary keeps
  * canvas/worker code out of static prerendering.
  */
 const WarRoomWorkspace = dynamic(
@@ -90,31 +91,12 @@ const WarRoomWorkspace = dynamic(
   },
 );
 
-function WarRoomAutoOpen() {
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof document === "undefined") return;
-    let frame = 0;
-    let attempts = 0;
-    const open = () => {
-      // The workspace listens for this event and opens its real arena panel.
-      // Keep nudging until the dialog is mounted (the dynamic chunk may load
-      // later), then stop so closing the arena is never overridden.
-      if (document.querySelector('[role="dialog"][aria-label="Incident arena"]')) return;
-      window.dispatchEvent(new CustomEvent("syscraft:open-panel", { detail: { panel: "arena" } }));
-      attempts += 1;
-      if (attempts < 600) frame = requestAnimationFrame(open);
-    };
-    frame = requestAnimationFrame(open);
-    return () => cancelAnimationFrame(frame);
-  }, []);
-  return null;
-}
-
 function WarRoomView() {
+  const [arenaOpen, setArenaOpen] = useState(true);
   return (
     <div className="fixed inset-0 z-50 bg-ink">
       <WarRoomWorkspace />
-      <WarRoomAutoOpen />
+      <WarRoom open={arenaOpen} onClose={() => setArenaOpen(false)} />
       <Link
         href="/labs"
         className="fixed bottom-4 right-4 z-[70] inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-app-overlay/95 px-3 py-1.5 text-[12px] font-medium text-content shadow-lift backdrop-blur transition-colors hover:border-brass/50"
@@ -199,6 +181,7 @@ export function LabsPageContent() {
 function LabsIndex() {
   const [filter, setFilter] = useState<Filter>("all");
   const { reduced } = useMotionSafety();
+  const hydrated = useHydratedLearning();
   const labProgress = useLearningStore((s) => s.labProgress);
 
   const labs = useMemo(
@@ -237,23 +220,23 @@ function LabsIndex() {
                 key={option.id}
                 type="button"
                 onClick={() => setFilter(option.id)}
-                className={`relative h-8 rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors ${
-                  active ? "text-ink" : "text-content-secondary hover:text-content"
+                className={`relative h-8 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] transition-colors ${
+                  active ? "text-brass" : "text-content-secondary hover:text-content"
                 }`}
               >
                 {active &&
                   (reduced ? (
-                    <span className="absolute inset-0 rounded-full bg-brass" />
+                    <span className="absolute inset-x-0 bottom-0 h-px bg-brass" />
                   ) : (
                     <motion.span
                       layoutId="labs-filter-pill"
-                      className="absolute inset-0 rounded-full bg-brass"
+                      className="absolute inset-x-0 bottom-0 h-px bg-brass"
                       transition={SPRING.snap}
                     />
                   ))}
                 <span className="relative">
                   {option.label}
-                  <span className={`ml-1.5 text-[11px] tabular-nums ${active ? "text-ink/70" : "text-content-tertiary"}`}>
+                  <span className={`ml-1.5 text-[10px] tabular-nums ${active ? "text-brass/70" : "text-content-tertiary"}`}>
                     {count}
                   </span>
                 </span>
@@ -269,7 +252,7 @@ function LabsIndex() {
           {labs.map((lab) => {
             const brand = getCompanyBrand(lab.id);
             const challenge = PLATFORM_LAB_BY_ID.get(lab.id);
-            const progress = labProgress[lab.id];
+            const progress = labProgressForVisit({ hydrated, labProgress }, lab.id);
             const completed = Boolean(progress && progress.bestScore > 0);
             const stageCount = lab.stages.length;
 
@@ -286,8 +269,8 @@ function LabsIndex() {
                         {brand.company}
                       </span>
                       <div className="flex items-center gap-2">
-                        {completed && (
-                          <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-emerald-300">
+                        {completed && progress && (
+                          <span className="border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.12em] tabular-nums text-emerald-300">
                             Best {progress.bestScore}/100
                           </span>
                         )}
@@ -298,7 +281,7 @@ function LabsIndex() {
                     <h2 className="mt-3 line-clamp-2 text-lg font-semibold tracking-tight text-zinc-100">{labCleanTitle(lab)}</h2>
                     <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-zinc-400">{readableExcerpt(lab)}</p>
                     {challenge ? (
-                      <div className="mt-4 rounded-xl border border-line bg-app/60 p-3">
+                      <div className="mt-4 border border-line border-l-2 border-l-brass/50 bg-app/50 p-3">
                         <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-brass">Challenge focus</p>
                         <p className="mt-1.5 line-clamp-3 text-[12px] leading-relaxed text-content-secondary">{challenge.goal}</p>
                         <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-content-tertiary">
@@ -328,7 +311,7 @@ function LabsIndex() {
 
                     <div className="mt-auto flex items-center justify-between pt-5">
                       <span className="text-[11px] uppercase tracking-[0.14em] text-zinc-500">{stageCount} stages</span>
-                      <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-zinc-200 transition-colors group-hover:text-sky-300">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-content-secondary transition-colors group-hover:text-brass">
                         Start designing
                         <ArrowRight size={14} className="transition-transform group-hover:translate-x-0.5" />
                       </span>
@@ -348,8 +331,8 @@ function LabsIndex() {
             { label: "Staff+ challenges", value: `${GUIDED_LABS.filter((l) => l.difficulty === "staff_plus").length}` },
           ].map((stat) => (
             <div key={stat.label} className={LABS_STATS_CHILD_CLASS}>
-              <p className="text-xl font-semibold tabular-nums tracking-tight text-content">{stat.value}</p>
-              <p className="mt-1 text-[11px] uppercase tracking-[0.14em] text-content-tertiary">{stat.label}</p>
+              <p className="font-display text-2xl leading-none tabular-nums tracking-tight text-content">{stat.value}</p>
+              <p className="mt-1.5 font-mono text-[9px] uppercase tracking-[0.16em] text-content-tertiary">{stat.label}</p>
             </div>
           ))}
         </AnimatedSection>

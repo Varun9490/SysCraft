@@ -30,12 +30,15 @@ export function ResumePill() {
   return (
     <Link
       href={href}
-      className="group inline-flex max-w-full items-center gap-2 rounded-full border border-line-strong bg-app-raised/50 py-1.5 pl-3 pr-1.5 text-[12px] text-content-secondary transition-colors hover:border-brass/50 hover:text-content"
+      className="group inline-flex max-w-full items-center gap-2.5 border-b border-line-strong py-1.5 text-[12px] text-content-secondary transition-colors hover:border-brass/60 hover:text-content"
     >
-      <span className="font-medium text-brass">Resume</span>
+      <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-brass">Resume</span>
       <span className="h-3 w-px bg-line-strong" aria-hidden="true" />
-      <span>{resume.kind === "blog" ? "Article" : "Lesson"}</span>
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-line-strong text-[10px] text-content-tertiary transition-colors group-hover:border-brass/50 group-hover:text-brass" aria-hidden="true">
+      <span className="truncate">{resume.kind === "blog" ? "Article" : "Lesson"}</span>
+      <span
+        className="shrink-0 text-[11px] text-content-tertiary transition-[transform,color] duration-300 group-hover:translate-x-0.5 group-hover:text-brass"
+        aria-hidden="true"
+      >
         →
       </span>
     </Link>

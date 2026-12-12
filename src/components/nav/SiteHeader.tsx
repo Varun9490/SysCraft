@@ -9,10 +9,10 @@ import { ExplorePopover, isExploreRoute } from "./ExplorePopover";
 import { LabsAnchor } from "./LabsAnchor";
 
 const MOBILE_TRIGGER =
-  "relative flex w-full items-center justify-between rounded-lg border border-line/60 px-3 py-2.5 text-[13px] transition-colors hover:border-line-strong";
+  "relative flex w-full items-center justify-between border-b border-line/50 px-1 py-2.5 text-[13px] transition-colors hover:border-line-strong";
 
 const MOBILE_CARD =
-  "relative flex items-center rounded-lg border border-line/60 px-3 py-2.5 text-[13px] transition-colors hover:border-line-strong hover:text-content";
+  "relative flex items-center border-b border-line/50 px-1 py-2.5 text-[13px] transition-colors hover:border-line-strong hover:text-content";
 
 const MOBILE_LIBRARY = [
   { href: "/encyclopedia", label: "Encyclopedia" },
@@ -105,12 +105,17 @@ function PrimaryLink({
       className={
         mobile
           ? `${MOBILE_CARD} ${active ? "border-brass/40 text-content" : "text-content-secondary"}`
-          : `relative rounded-md px-2.5 py-1.5 text-[12.5px] transition-colors ${
+          : `relative rounded-none px-2.5 py-2 font-mono text-[10px] font-medium uppercase tracking-[0.18em] transition-colors ${
               active ? "text-content" : "text-content-tertiary hover:text-content"
             }`
       }
     >
-      {active && <SharedLayoutIndicator layoutId={layoutId} />}
+      {active && (
+        <SharedLayoutIndicator
+          layoutId={layoutId}
+          className="!rounded-none !bg-transparent !ring-0 border-b border-brass/70"
+        />
+      )}
       <span className="relative z-10">{label}</span>
     </Link>
   );
@@ -158,18 +163,23 @@ export function SiteHeader() {
   return (
     <header
       ref={headerRef}
-      className="sticky top-0 z-40 w-full border-b border-line/70 bg-ink/85 backdrop-blur-xl"
+      className="sticky top-0 z-40 w-full border-b border-line/70 bg-ink/90 backdrop-blur-xl"
     >
-      <div className="section-container flex h-14 items-center gap-4">
+      <div className="section-container flex h-16 items-center gap-4">
         <Link
           href="/"
           onClick={closeMenuOnNavigate}
-          className="flex shrink-0 items-center gap-2.5"
+          className="group flex shrink-0 items-center gap-3"
           aria-label="SysCraft home"
         >
-          <LogoMark />
-          <span className="text-[15px] font-medium tracking-tight text-content">
-            Sys<span className="text-brass">Craft</span>
+          <LogoMark size={24} />
+          <span className="flex flex-col leading-none">
+            <span className="font-display text-[19px] font-medium tracking-tight text-content">
+              SysCraft<span className="text-brass">.</span>
+            </span>
+            <span className="mt-1 hidden font-mono text-[8px] uppercase tracking-[0.24em] text-content-tertiary sm:block">
+              A field guide to systems
+            </span>
           </span>
         </Link>
 
@@ -185,20 +195,28 @@ export function SiteHeader() {
           />
         </nav>
 
-        {/* Balances the logo so the five anchors read as a centred group. */}
-        <div className="hidden w-9 shrink-0 lg:block" aria-hidden="true" />
+        <div className="ml-auto flex items-center gap-2 lg:ml-0">
+          <Link
+            href="/paths/foundations/single-server"
+            onClick={closeMenuOnNavigate}
+            className="group hidden items-center gap-2 bg-brass px-3.5 py-2 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-ink transition-colors hover:bg-brass-bright lg:inline-flex"
+          >
+            Start
+            <ArrowRight size={12} className="transition-transform duration-300 group-hover:translate-x-0.5" />
+          </Link>
 
-        <button
-          type="button"
-          ref={menuButtonRef}
-          onClick={() => setMenuState({ pathname, open: !menuOpen })}
-          className="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-line/70 text-content-secondary transition-colors hover:border-brass/50 hover:text-content lg:hidden"
-          aria-label={menuOpen ? "Close menu" : "Open menu"}
-          aria-expanded={menuOpen}
-          aria-controls="site-menu-panel"
-        >
-          {menuOpen ? <X size={18} /> : <Menu size={18} />}
-        </button>
+          <button
+            type="button"
+            ref={menuButtonRef}
+            onClick={() => setMenuState({ pathname, open: !menuOpen })}
+            className="flex h-9 w-9 shrink-0 items-center justify-center border border-line/70 text-content-secondary transition-colors hover:border-brass/50 hover:text-content lg:hidden"
+            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            aria-expanded={menuOpen}
+            aria-controls="site-menu-panel"
+          >
+            {menuOpen ? <X size={18} /> : <Menu size={18} />}
+          </button>
+        </div>
       </div>
 
       {menuOpen && (

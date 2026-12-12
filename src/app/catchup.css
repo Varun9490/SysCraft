@@ -1,0 +1,235 @@
+/* Catch Up — a self-contained, dark-first design system scoped to .catchup-root.
+   It never leaks into the surrounding marketing site. */
+
+.catchup-root {
+  --cu-bg: 10 11 14;
+  --cu-surface: 17 19 24;
+  --cu-surface-2: 24 27 33;
+  --cu-surface-3: 32 36 44;
+  --cu-line: 255 255 255;
+  --cu-text: 236 239 244;
+  --cu-text-2: 154 162 175;
+  --cu-text-3: 106 114 128;
+  --cu-accent: 99 230 190;
+  --cu-accent-2: 72 196 160;
+  --cu-accent-soft: 99 230 190;
+  --cu-amber: 246 173 85;
+  --cu-danger: 252 129 129;
+  --cu-green: 99 230 190;
+
+  color: rgb(var(--cu-text));
+  background-color: rgb(var(--cu-bg));
+  font-family: var(--font-outfit), ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.catchup-root[data-theme="light"] {
+  --cu-bg: 246 247 249;
+  --cu-surface: 255 255 255;
+  --cu-surface-2: 241 243 246;
+  --cu-surface-3: 232 235 240;
+  --cu-line: 12 16 24;
+  --cu-text: 18 22 30;
+  --cu-text-2: 82 90 104;
+  --cu-text-3: 126 134 148;
+  --cu-accent: 13 148 116;
+  --cu-accent-2: 15 118 95;
+  --cu-accent-soft: 13 148 116;
+  --cu-amber: 180 108 20;
+  --cu-danger: 200 52 52;
+  --cu-green: 13 148 116;
+}
+
+.catchup-root *,
+.catchup-root *::before,
+.catchup-root *::after {
+  box-sizing: border-box;
+}
+
+.catchup-root button,
+.catchup-root input,
+.catchup-root select,
+.catchup-root textarea {
+  font: inherit;
+}
+
+/* Zero-specificity default so Tailwind's text-* utilities still win. */
+:where(.catchup-root button, .catchup-root input, .catchup-root select, .catchup-root textarea) {
+  color: inherit;
+}
+
+.catchup-root button {
+  cursor: pointer;
+  border: 0;
+  background: none;
+}
+
+.catchup-root h1,
+.catchup-root h2,
+.catchup-root h3,
+.catchup-root h4,
+.catchup-root p {
+  margin: 0;
+}
+
+.catchup-root ::selection {
+  background: rgb(var(--cu-accent) / 0.25);
+}
+
+/* Hide scrollbars but keep scrolling — the feed reads like a native app. */
+.cu-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.cu-no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.cu-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-ligatures: none;
+}
+
+.cu-hairline {
+  border: 1px solid rgb(var(--cu-line) / 0.08);
+}
+
+.cu-surface {
+  background-color: rgb(var(--cu-surface));
+}
+
+.cu-elevated {
+  background-color: rgb(var(--cu-surface-2));
+  box-shadow: 0 24px 60px -30px rgb(0 0 0 / 0.75),
+    inset 0 1px 0 0 rgb(var(--cu-line) / 0.05);
+}
+
+.cu-accent-text {
+  color: rgb(var(--cu-accent));
+}
+
+.cu-accent-bg {
+  background-color: rgb(var(--cu-accent) / 0.12);
+  color: rgb(var(--cu-accent));
+}
+
+.cu-muted {
+  color: rgb(var(--cu-text-2));
+}
+
+.cu-faint {
+  color: rgb(var(--cu-text-3));
+}
+
+/* Safe-area helpers for edge-to-edge Android. */
+.cu-safe-top {
+  padding-top: max(env(safe-area-inset-top, 0px), 0px);
+}
+.cu-safe-bottom {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 0px);
+}
+
+@keyframes cu-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cu-pulse-soft {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes cu-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.cu-enter {
+  animation: cu-fade-up 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cu-dot-live {
+  animation: cu-pulse-soft 1.8s ease-in-out infinite;
+}
+
+.cu-spin {
+  animation: cu-spin 0.9s linear infinite;
+}
+
+/* React Flow restyle: minimal nodes, hairline edges, no default chrome. */
+.catchup-root .react-flow {
+  background: rgb(var(--cu-surface));
+}
+.catchup-root .react-flow__pane {
+  cursor: grab;
+}
+.catchup-root .react-flow__pane:active {
+  cursor: grabbing;
+}
+.catchup-root .react-flow__edge-path {
+  stroke: rgb(var(--cu-text-3) / 0.75);
+  stroke-width: 1.5;
+}
+.catchup-root .react-flow__edge.selected .react-flow__edge-path {
+  stroke: rgb(var(--cu-accent));
+}
+.catchup-root .react-flow__handle {
+  opacity: 0;
+  pointer-events: none;
+}
+.catchup-root .react-flow__controls {
+  box-shadow: none;
+  border: 1px solid rgb(var(--cu-line) / 0.1);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.catchup-root .react-flow__controls-button {
+  background: rgb(var(--cu-surface-2));
+  border-bottom: 1px solid rgb(var(--cu-line) / 0.08);
+  fill: rgb(var(--cu-text-2));
+  width: 30px;
+  height: 30px;
+}
+.catchup-root .react-flow__controls-button:hover {
+  background: rgb(var(--cu-surface-3));
+}
+.catchup-root .react-flow__attribution {
+  display: none;
+}
+
+.cu-edge-flow {
+  stroke-dasharray: 6 8;
+  animation: cu-dash 1.1s linear infinite;
+}
+@keyframes cu-dash {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+
+.cu-bottleneck {
+  stroke: rgb(var(--cu-amber)) !important;
+}
+
+/* Reduced motion is respected globally by globals.css; keep diagram dashes sane. */
+@media (prefers-reduced-motion: reduce) {
+  .cu-edge-flow {
+    animation: none;
+  }
+}

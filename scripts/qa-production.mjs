@@ -879,6 +879,59 @@ try {
     const announcements = () =>
       landingPage.locator(`${hero} [aria-live="polite"]`).allInnerTexts();
 
+    const telemetrySnapshot = (cards) => ({
+      errorPct: card(cards, "error %").number,
+      p50Latency: card(cards, "p50 latency").number,
+      p99Latency: card(cards, "p99 latency").number,
+      servedRps: card(cards, "RPS").number,
+    });
+
+    /**
+     * Wait for the published cards to move relative to a previous fault. Once a
+     * spike has already breached the error SLO, `waitForErrorAbove` resolves
+     * immediately for every later click and proves nothing about that click.
+     * Each fault here must move all four signals in its own direction.
+     */
+    const waitForTelemetryDelta = (before, delta) =>
+      landingPage.waitForFunction(
+        ({ previous, change }) => {
+          const roots = Array.from(
+            document.querySelectorAll('[data-hero-canvas-state="ready"] [data-within-slo]'),
+          );
+          const read = (label) => {
+            const root = roots.find((node) => node.querySelector("span")?.textContent?.trim() === label);
+            const raw = root ? root.querySelectorAll("span")[1]?.textContent ?? "" : "";
+            return Number(raw.replace(/[^0-9.-]/g, ""));
+          };
+          return (
+            read("error %") >= previous.errorPct + change.errorPct &&
+            read("p50 latency") >= previous.p50Latency + change.p50Latency &&
+            read("p99 latency") >= previous.p99Latency + change.p99Latency &&
+            read("RPS") <= previous.servedRps - change.servedRps
+          );
+        },
+        { previous: before, change: delta },
+        { timeout: 8000 },
+      );
+    const assertTelemetryDelta = (before, after, delta, fault) => {
+      assert.ok(
+        after.errorPct >= before.errorPct + delta.errorPct,
+        `${fault} did not raise error % by ${delta.errorPct} (${before.errorPct} -> ${after.errorPct})`,
+      );
+      assert.ok(
+        after.p50Latency >= before.p50Latency + delta.p50Latency,
+        `${fault} did not raise p50 by ${delta.p50Latency} (${before.p50Latency} -> ${after.p50Latency})`,
+      );
+      assert.ok(
+        after.p99Latency >= before.p99Latency + delta.p99Latency,
+        `${fault} did not raise p99 by ${delta.p99Latency} (${before.p99Latency} -> ${after.p99Latency})`,
+      );
+      assert.ok(
+        after.servedRps <= before.servedRps - delta.servedRps,
+        `${fault} did not drop served RPS by ${delta.servedRps} (${before.servedRps} -> ${after.servedRps})`,
+      );
+    };
+
     const baseline = await readCards();
     assert.equal(baseline.length, 4, "expected four hero telemetry cards");
     const baselineP50 = card(baseline, "p50 latency").number;
@@ -890,6 +943,7 @@ try {
     assert.equal(await spike.getAttribute("aria-pressed"), "true", "spike did not toggle");
     await waitForErrorAbove(1);
     const afterSpike = await readCards();
+    const spikeTelemetry = telemetrySnapshot(afterSpike);
     assert.ok(card(afterSpike, "p50 latency").number > baselineP50, "spike did not degrade p50");
     assert.ok(card(afterSpike, "p99 latency").number > baselineP99, "spike did not degrade p99");
     assert.equal(card(afterSpike, "error %").withinSlo, "false", "spike did not breach the error SLO");
@@ -898,7 +952,14 @@ try {
     const kill = landingPage.getByRole(SELECTORS.heroKill.role, { name: SELECTORS.heroKill.name });
     await kill.click();
     assert.equal(await kill.getAttribute("aria-pressed"), "true", "kill node did not toggle");
-    await waitForErrorAbove(1);
+    // The spike already published >1% error, so a second waitForErrorAbove(1)
+    // would resolve before the kill had any effect. With the spike active,
+    // killing API B halves serving capacity: error, p50 and p99 rise while
+    // served RPS falls. Wait for that kill-specific published delta.
+    const killDelta = { errorPct: 10, p50Latency: 50, p99Latency: 100, servedRps: 25 };
+    await waitForTelemetryDelta(spikeTelemetry, killDelta);
+    const killTelemetry = telemetrySnapshot(await readCards());
+    assertTelemetryDelta(spikeTelemetry, killTelemetry, killDelta, "kill node");
     await landingPage
       .locator(`${hero} svg[role="img"][aria-label*="API B is offline"]`)
       .waitFor({ state: "attached", timeout: 8000 });
@@ -907,7 +968,12 @@ try {
     const attack = landingPage.getByRole(SELECTORS.heroAttack.role, { name: SELECTORS.heroAttack.name });
     await attack.click();
     assert.equal(await attack.getAttribute("aria-pressed"), "true", "attack did not toggle");
-    await waitForErrorAbove(5);
+    // Same trap as kill: error is already >5% after the kill. Require the
+    // attack's own published shift instead of a threshold it already satisfies.
+    const attackDelta = { errorPct: 10, p50Latency: 100, p99Latency: 100, servedRps: 10 };
+    await waitForTelemetryDelta(killTelemetry, attackDelta);
+    const attackTelemetry = telemetrySnapshot(await readCards());
+    assertTelemetryDelta(killTelemetry, attackTelemetry, attackDelta, "attack");
     await landingPage.getByText(/flood reaching API/i).first().waitFor({ timeout: 8000 });
     assert.ok((await announcements()).join(" | ").includes("Simulate attack started"), "attack was not announced");
   });

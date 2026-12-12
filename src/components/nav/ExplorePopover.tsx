@@ -47,7 +47,7 @@ interface NavPopoverProps {
 }
 
 const DEFAULT_TRIGGER =
-  "relative inline-flex items-center rounded-md px-2.5 py-1.5 text-[12.5px] transition-colors";
+  "relative inline-flex items-center rounded-none px-2.5 py-2 font-mono text-[10px] font-medium uppercase tracking-[0.18em] transition-colors";
 
 /**
  * One accessible dropdown implementation shared by the Labs and Explore
@@ -196,7 +196,12 @@ export function NavPopover({
           {label}
           <ChevronDown size={13} className={`transition-transform ${open ? "rotate-180" : ""}`} />
         </span>
-        {active && indicatorLayoutId ? <SharedLayoutIndicator layoutId={indicatorLayoutId} /> : null}
+        {active && indicatorLayoutId ? (
+          <SharedLayoutIndicator
+            layoutId={indicatorLayoutId}
+            className="!rounded-none !bg-transparent !ring-0 border-b border-brass/70"
+          />
+        ) : null}
       </button>
 
       <AnimatePresence initial={false}>

@@ -1,11 +1,13 @@
 import { findLessonSummaryById } from "@/data/platformCatalog";
 import { LESSON_ROUTES } from "@/lib/lessonRoutes";
+import { isLocalStorageTombstoned } from "@/store/backup/registry";
 import {
   DEFAULT_MASTERY_DEPTH,
   DEFAULT_PREFS,
   emptyLearnerState,
   isLearnerState,
   isMasteryDepth,
+  isSm2Card,
   LEARNER_STORAGE_KEY,
   type BreakMinutes,
   type LearningMode,
@@ -173,7 +175,12 @@ function sanitizeMastery(value: unknown): Record<string, MasteryRecord> {
     (entry): entry is [string, MasteryRecord] => isSafeRecordKey(entry[0]) && isMasteryRecord(entry[1]),
   );
   for (const [topicId, record] of validEntries.slice(-LEARNER_STATE_LIMITS.masteryTopics)) {
-    mastery[topicId] = { ...record };
+    // Preserve the legacy FSRS card and card identity verbatim. Only the
+    // additive SM-2 field is sanitised, so a corrupt value cannot discard a
+    // learner's real progress.
+    const next = { ...record };
+    if (!isSm2Card(next.sm2)) delete next.sm2;
+    mastery[topicId] = next;
   }
   return mastery;
 }
@@ -287,7 +294,12 @@ function persistLearnerState(storage: Storage, state: LearnerStateV1, revision: 
   setPersistenceStatus("saved");
 }
 
-/** Copy pre-rebrand keys first, without deleting the originals. */
+/**
+ * Copy pre-rebrand keys first, without deleting the originals — except when
+ * the current key was deliberately deleted. A tombstone records that intent,
+ * so absence of the current key is never treated as "never migrated". The
+ * stale legacy key is removed in that case so later reads cannot resurrect it.
+ */
 function migrateRebrandedKeys(storage: Storage): void {
   const keys: string[] = [];
   for (let index = 0; index < storage.length; index += 1) {
@@ -298,6 +310,14 @@ function migrateRebrandedKeys(storage: Storage): void {
     const prefix = LEGACY_PREFIXES.find((candidate) => key.startsWith(candidate));
     if (!prefix) continue;
     const nextKey = `syscraft.${key.slice(prefix.length)}`;
+    if (isLocalStorageTombstoned(nextKey, storage)) {
+      try {
+        storage.removeItem(key);
+      } catch {
+        /* private mode — nothing else we can do */
+      }
+      continue;
+    }
     const value = storage.getItem(key);
     if (value !== null && storage.getItem(nextKey) === null) storage.setItem(nextKey, value);
   }

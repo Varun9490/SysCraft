@@ -1,6 +1,6 @@
 # SysCraft — Step 1 live runtime UI/UX audit
 
-- Generated (UTC): 2026-11-28T12:11:13.233Z
+- Generated (UTC): 2026-11-29T09:28:45.365Z
 - BASE_URL: `http://127.0.0.1:4173`
 - Browser: Playwright Chromium 156.0.8078.4, headless, isolated context per scenario
 - Evidence screenshots: `C:\Users\varun\AppData\Local\Temp\runtime-audit-shots`
@@ -50,7 +50,7 @@
 | BRK-02 | An active quiz suppresses the break reminder | /quiz | PASS | quizActive=true; reminderShown=false |
 | QUIZ-01 | Fresh context shows the empty state with no active question | /quiz | PASS | emptyState=true |
 | QUIZ-02 | Seeded read topic yields a question; answer persists after reload | /quiz | PASS | choices=4; historyAfterReload=1 |
-| DAT-01 | Export produces a downloadable, valid SysCraft progress JSON | /settings | PASS | filename=syscraft-progress-2026-11-28.json; bytes=403 |
+| DAT-01 | Export produces a downloadable, valid SysCraft progress JSON | /settings | PASS | filename=syscraft-progress-2026-11-29.json; bytes=403 |
 | DAT-02 | Malformed JSON is rejected with a status message and leaves state untouched | /settings | PASS | unchanged=true |
 | DAT-03 | Valid import replaces state and survives a full reload | /settings, /quiz | PASS | lessons=["url-shortener"]; theme=dark |
 | RSP-01 | No horizontal overflow at 375 / 768 / 1280 / 1440 across audited routes | /paths, /paths/foundations/single-server, /blogs/database-melts-at-10k-rps, /map, /tools, /quiz, /settings | PASS | checked=28; maxOverflowPx=0 |
@@ -188,7 +188,7 @@
 | BRK-02 | Break reminder | An active quiz suppresses the break reminder | P1 | PASS | quizActive=true; reminderShown=false |
 | QUIZ-01 | Quiz | Fresh context shows the empty state with no active question | P1 | PASS | emptyState=true |
 | QUIZ-02 | Quiz | Seeded read topic yields a question; answer persists after reload | P1 | PASS | choices=4; historyAfterReload=1 |
-| DAT-01 | Export / import | Export produces a downloadable, valid SysCraft progress JSON | P1 | PASS | filename=syscraft-progress-2026-11-28.json; bytes=403 |
+| DAT-01 | Export / import | Export produces a downloadable, valid SysCraft progress JSON | P1 | PASS | filename=syscraft-progress-2026-11-29.json; bytes=403 |
 | DAT-02 | Export / import | Malformed JSON is rejected with a status message and leaves state untouched | P1 | PASS | unchanged=true |
 | DAT-03 | Export / import | Valid import replaces state and survives a full reload | P1 | PASS | lessons=["url-shortener"]; theme=dark |
 | RSP-01 | Responsive | No horizontal overflow at 375 / 768 / 1280 / 1440 across audited routes | P1 | PASS | checked=28; maxOverflowPx=0 |
@@ -204,7 +204,7 @@
   "appConsole": 0,
   "appHttp": 0,
   "appNetwork": 0,
-  "abortedByHarness": 784,
+  "abortedByHarness": 782,
   "crossOriginNetwork": 0,
   "samples": {
     "hydration": [],

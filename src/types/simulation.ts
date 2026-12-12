@@ -13,12 +13,16 @@ import { ResourceCategorySchema, StorageEngineSchema } from "@/types/resource";
  *   `globalP99Ms` is the worst node p99 and `globalErrorRate` is an arrival-
  *   weighted aggregate node error ratio. The honest, explicitly named fields
  *   `worstNodeP99Ms`, `nodeErrorRatio`, `requestRps` and `requestErrorRate`
- *   are emitted alongside them and are what new UI must label.
+ *   are emitted alongside them. `requestRps` is a compatibility alias for
+ *   entryAcceptedRps; new UI labels the explicit demand/accepted/served/failed
+ *   entry SLIs instead of calling it end-to-end throughput.
  */
 
 export const TICK_INTERVAL_S = 0.05;
 export const UI_SYNC_INTERVAL_S = 0.1;
 export const HISTORY_RING_CAPACITY = 300; // typed DVR ring, 300 ticks at 20Hz = 15s
+/** Bump when authoritative frame inputs or replay semantics change. */
+export const DVR_INPUT_SCHEMA_VERSION = 1;
 export const MAX_GAUSS_SEIDEL_PASSES = 8;
 export const CYCLE_DAMPING_BASE = 0.85;
 export const LEGACY_HISTORY_CAPACITY = 600; // 10Hz sparkline window, 60s
@@ -164,12 +168,22 @@ export const NodeTelemetrySchema = z.object({
   queueDepth: z.number().min(0),
   /** Little's-Law in-service estimate: served RPS x p50 service time (concurrency slots busy). */
   concurrentInFlight: z.number().min(0).default(0),
+  /** Local failure/drop fraction; downstream failures are not charged to this tier. */
   errorRate: z.number().min(0).max(1),
   cpuPct: z.number().min(0).max(100),
   cacheHitPct: z.number().min(0).max(100),
   ttftMs: z.number().min(0).default(0),
   kvCachePct: z.number().min(0).max(100).default(0),
   droppedRps: z.number().min(0).default(0),
+  /** Admitted work before chaos errors, throttling, or downstream routing. */
+  acceptedRps: z.number().min(0).optional(),
+  /** Successful responses completed here (terminal work or nonterminal cache hits). */
+  servedRps: z.number().min(0).optional(),
+  /** Cache hits are successful flow even when they do not continue downstream. */
+  cacheHitRps: z.number().min(0).optional(),
+  /** Service time excludes queue wait; p50Ms = serviceMs + queueMs. */
+  serviceMs: z.number().min(0).optional(),
+  queueMs: z.number().min(0).optional(),
 });
 
 export type NodeTelemetry = z.infer<typeof NodeTelemetrySchema>;
@@ -188,7 +202,7 @@ export const SimTickSnapshotSchema = z.object({
   timestampMs: z.number().min(0),
   nodes: z.record(z.string(), NodeTelemetrySchema),
   edges: z.record(z.string(), EdgeFlowSchema),
-  /** Entry-request throughput (path-aware). */
+  /** Compatibility alias for accepted entry RPS, not end-to-end served throughput. */
   globalRps: z.number().min(0),
   /** Worst-node p99, NOT an end-to-end request p99. */
   globalP99Ms: z.number().min(0),
@@ -197,8 +211,18 @@ export const SimTickSnapshotSchema = z.object({
   totalCostPerHourUsd: z.number().min(0),
   worstNodeP99Ms: z.number().min(0).default(0),
   nodeErrorRatio: z.number().min(0).max(1).default(0),
+  /** Compatibility alias for entryAcceptedRps. */
   requestRps: z.number().min(0).default(0),
+  /** Unique entry/path failure fraction: entryFailedRps / entryDemandRps. */
   requestErrorRate: z.number().min(0).max(1).default(0),
+  /** External demand before admission, independent of internal fan-out. */
+  entryDemandRps: z.number().min(0).optional(),
+  /** External demand admitted by entry tiers before downstream outcomes. */
+  entryAcceptedRps: z.number().min(0).optional(),
+  /** Unique external demand that reaches any terminal or cache-hit response. */
+  entryServedRps: z.number().min(0).optional(),
+  /** Unique external failures: entryDemandRps - entryServedRps. */
+  entryFailedRps: z.number().min(0).optional(),
   scaleFactor: z.number().min(0).default(1),
   resourceMetaVersion: z.number().int().min(0).default(0),
 });
@@ -217,6 +241,9 @@ export const TraceSpanSchema = z.object({
   durationMs: z.number().min(0),
   /** Time spent on the wire before this span begins (0 for the root). */
   networkLatencyMs: z.number().min(0).default(0),
+  /** Explicit timing breakdown; durationMs = network-excluded queue + service. */
+  serviceMs: z.number().min(0).optional(),
+  queueMs: z.number().min(0).optional(),
   status: z.enum(["ok", "error", "unset"]).default("unset"),
   httpStatus: z.number().int().min(100).max(599).default(200),
   attributes: z.record(z.string(), z.string()).default({}),
@@ -250,6 +277,7 @@ export const PacketDropReasonSchema = z.enum([
   "circuit_open",
   "timeout",
   "dependency_down",
+  "packet_loss",
 ]);
 export type PacketDropReason = z.infer<typeof PacketDropReasonSchema>;
 
@@ -268,6 +296,7 @@ export const PacketEventSchema = z.object({
   pathNodeIds: z.array(z.string()).default([]),
   emittedAtMs: z.number().min(0),
   serviceMs: z.number().min(0),
+  queueMs: z.number().min(0).optional(),
   networkLatencyMs: z.number().min(0),
   status: PacketStatusSchema,
   httpStatus: z.number().int().min(100).max(599),
@@ -314,8 +343,17 @@ export const HistoryFrameSchema = z.object({
   sessionId: z.string().min(1),
   topologyRevision: z.string().min(1),
   snapshot: SimTickSnapshotSchema,
+  /** Authoritative immutable inputs used to produce this frame. */
+  topology: GraphTopologySchema,
+  scaleFactor: z.number().min(0).default(1),
+  /** Full chaos context captured at capture time so replay reproduces status codes. */
+  chaos: ChaosStateSchema,
+  /** Circuit state captured independently of the canvas edge placeholders. */
+  circuits: z.record(z.string(), EngineCircuitFrameSchema).default({}),
   faultMarkers: z.array(FaultMarkerSchema).default([]),
   trace: TraceWaterfallSchema.nullable().default(null),
+  /** Replay-faithful sampled packets, including failed/dropped outcomes. */
+  packets: z.array(PacketEventSchema).default([]),
   /** Exact engine state for deterministic resume after seek. Null on legacy frames. */
   engineState: EngineStateFrameSchema.nullable().default(null),
 });
@@ -339,6 +377,10 @@ export function emptySnapshot(tick: number, timestampMs: number): SimTickSnapsho
     nodeErrorRatio: 0,
     requestRps: 0,
     requestErrorRate: 0,
+    entryDemandRps: 0,
+    entryAcceptedRps: 0,
+    entryServedRps: 0,
+    entryFailedRps: 0,
     scaleFactor: 1,
     resourceMetaVersion: RESOURCE_META_SCHEMA_VERSION,
   };

@@ -161,6 +161,40 @@ function card(cards, label) {
   return found;
 }
 
+const HYDRATION_TIMEOUT = 30000;
+
+/**
+ * Wait for the route's client-only workspace to resolve before any geometry is
+ * measured. A fixed sleep only proves the prerendered shell was painted: the
+ * canvas/labs workspaces mount through dynamic imports and can introduce
+ * horizontal overflow well after `domcontentloaded`, which a 250 ms sample
+ * would silently miss.
+ */
+async function waitForRouteHydration(page, route) {
+  if (route === '/canvas') {
+    await page.locator('[data-canvas-shell]').waitFor({ state: 'attached', timeout: HYDRATION_TIMEOUT });
+    return 'canvas shell attached';
+  }
+  if (route === '/labs') {
+    await page.waitForFunction(() => {
+      // LabsPageContent suspends on a geometry-reserved fallback that carries
+      // role=status/aria-busy=true. Resolve to either the real 16-card catalogue
+      // (one /labs/<id> link per guided lab) or the war-room arena dialog.
+      if (document.querySelector('[role="status"][aria-busy="true"]')) return false;
+      const catalogue = document.querySelectorAll('a[href^="/labs/"]').length >= 16;
+      const warRoom = Boolean(document.querySelector('[role="dialog"][aria-label="Incident arena"]'));
+      return catalogue || warRoom;
+    }, undefined, { timeout: HYDRATION_TIMEOUT });
+    return 'labs catalogue/war-room resolved';
+  }
+  if (route === '/') {
+    await page.locator('[data-hero-canvas-state="ready"]').waitFor({ state: 'visible', timeout: HYDRATION_TIMEOUT });
+    return 'hero ready';
+  }
+  await page.getByRole('heading', { level: 1, name: /Learning paths/i }).waitFor({ state: 'visible', timeout: HYDRATION_TIMEOUT });
+  return 'route heading visible';
+}
+
 const TRIAGE_EXPECTED = [
   { label: 'Complete Beginner', title: 'System Design Foundations', cta: 'Start foundations', href: '/paths/foundations' },
   { label: 'Interview Prep', title: 'Real-World HLD & LLD Case Studies', cta: 'Open case studies', href: '/paths/case-studies' },
@@ -658,12 +692,15 @@ try {
         const page = await newPage(context, `viewport-${viewport.label}`);
         for (const route of ['/', '/canvas', '/labs', '/paths']) {
           await page.goto(`${BASE_URL}${route}`, { waitUntil: 'domcontentloaded' });
-          await page.waitForTimeout(250);
+          const hydrated = await waitForRouteHydration(page, route);
           const { scrollWidth, innerWidth } = await page.evaluate(() => ({
             scrollWidth: document.documentElement.scrollWidth,
             innerWidth: window.innerWidth,
           }));
-          assert.ok(scrollWidth <= innerWidth + 1, `${viewport.label} ${route}: scrollWidth=${scrollWidth} > ${innerWidth}`);
+          assert.ok(
+            scrollWidth <= innerWidth + 1,
+            `${viewport.label} ${route}: scrollWidth=${scrollWidth} > ${innerWidth} (after ${hydrated})`,
+          );
         }
         details.push(`${viewport.label}:0`);
       } finally {

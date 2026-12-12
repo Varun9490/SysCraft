@@ -14,6 +14,8 @@ const config = [
       "shots/**",
       "server/**",
       "scripts/**",
+      // Capacitor/Android generated web bundles are build output, not source.
+      "android/**",
       // One-off Node maintenance scripts at the repo root.
       "*.js",
     ],

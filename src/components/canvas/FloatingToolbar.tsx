@@ -6,7 +6,6 @@ import dagre from "dagre";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Box,
-  Check,
   Eraser,
   FileJson,
   FileText,
@@ -16,12 +15,12 @@ import {
   LayoutGrid,
   LineChart,
   ListChecks,
-  PenTool,
   Plus,
   Redo2,
   RotateCcw,
   Share,
   SlidersHorizontal,
+  Swords,
   Trash2,
   Undo2,
   Upload,
@@ -36,13 +35,14 @@ import { SEED_RESOURCES } from "@/data/seedResources";
 import { CLOUD_REGIONS } from "@/data/regionLatency";
 import type { ChaosKind } from "@/types/simulation";
 import { useCanvasStore, type CanvasFlowEdge, type CanvasFlowNode } from "@/store/useCanvasStore";
-import { useCanvasPrefsStore } from "@/store/useCanvasPrefsStore";
 import { useSimStore } from "@/store/useSimStore";
 import {
   buildSceneFileJson,
   encodeSceneShare,
   MAX_SCENE_FILE_BYTES,
   parseSceneFileJson,
+  SHARE_PRIVACY_WARNING,
+  withSharePrivacyWarning,
   type PersistedCanvasState,
 } from "@/store/canvasPersistence";
 import { FinOpsHud } from "@/components/telemetry/FinOpsHud";
@@ -53,7 +53,7 @@ import { CanvasPreferences } from "./CanvasPreferences";
  * Every control is grouped by intent (Build · Arrange · Canvas · Tools · Chaos)
  * and low-frequency actions live inside spring-animated flyouts, so the canvas
  * stays visible: [l] auto-layout · [o] outline · [d] doctor · [1/2/3] semantic
- * zoom · [z]/[y] undo/redo · [space] run/stop · [Delete] delete selection.
+ * zoom · [z]/[y] undo/redo · [space] run/pause · [Delete] delete selection.
  */
 
 const CHAOS_KINDS: ChaosKind[] = [
@@ -212,12 +212,6 @@ function DockIcon({
   );
 }
 
-function clearToneDanger(armed: boolean): string {
-  return armed
-    ? "border border-red-500/70 bg-red-500/15 text-red-300"
-    : "text-zinc-400 hover:bg-red-950/70 hover:text-red-300";
-}
-
 function DockDivider() {
   return <span className="mx-0.5 h-5 w-px bg-zinc-800" aria-hidden />;
 }
@@ -246,8 +240,6 @@ export function FloatingToolbar() {
   );
   const chaosActive = useSimStore((s) => s.chaos.active);
   const activeChaos = useSimStore((s) => s.chaos);
-  const sketchy = useCanvasPrefsStore((s) => s.sketchy);
-  const setSketchy = useCanvasPrefsStore((s) => s.setPref);
   // Pre-run ward: subscribe to a derived string signature (ids + categories +
   // edge wiring) instead of the nodes array — drags mutate positions at 60fps
   // and must never re-render this dock. The memo re-derives cheaply only when
@@ -338,7 +330,7 @@ export function FloatingToolbar() {
     const customNote = result.envelope && result.envelope.customResourceIds.length > 0
       ? " Custom primitives are id-only — definitions are not in the link."
       : "";
-    const announce = (message: string) => announceScene(`${message}${customNote}`);
+    const announce = (message: string) => announceScene(withSharePrivacyWarning(`${message}${customNote}`));
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(url).then(
         () => announce(`Share link copied (${kb} KB) — opens read-only on the /s viewer.`),
@@ -386,6 +378,10 @@ export function FloatingToolbar() {
           result.scene.edges as CanvasFlowEdge[],
         );
         store.setSceneName(result.name ?? "Untitled system");
+        // View settings travel with the scene; apply them through the store
+        // setters so edges are re-decorated and node tiers are re-sized.
+        store.setEdgeStyle(result.edgeStyle ?? "smoothstep");
+        store.setSemanticZoomLevel(result.semanticZoomLevel ?? 2);
         const preview = result.warnings.length > 0 ? ` · ${result.warnings[0]}` : "";
         announceScene(`Imported “${result.name}” — ${result.scene.nodes.length} nodes, ${result.scene.edges.length} edges.${preview}`);
       } catch {
@@ -466,7 +462,10 @@ export function FloatingToolbar() {
   const toggleRunning = useCallback(() => {
     const sim = useSimStore.getState();
     if (sim.running) {
-      sim.stopSimulation();
+      // Space is a state-retaining transport control, never a destructive stop.
+      sim.pauseSimulation();
+    } else if (sim.started) {
+      sim.resumeSimulation();
     } else {
       sim.startSimulation(() => useCanvasStore.getState().toGraphTopology());
     }
@@ -668,14 +667,6 @@ export function FloatingToolbar() {
         <DockIcon onClick={redoCanvas} title="Redo [y]">
           <Redo2 size={15} />
         </DockIcon>
-        <DockIcon
-          onClick={() => setSketchy("sketchy", !sketchy)}
-          title={sketchy ? "Sketchy blocks on — click for crisp blocks" : "Sketchy blocks off — click for hand-drawn Rough.js frames"}
-          ariaLabel="Toggle sketchy hand-drawn blocks"
-          active={sketchy}
-        >
-          <PenTool size={15} />
-        </DockIcon>
         {/* Pre-run check: a broken topology deserves the warning whether the
             clock is ticking or not (the refresh-restore boots the sim live). */}
         {preflight.length > 0 && (
@@ -694,35 +685,6 @@ export function FloatingToolbar() {
           </motion.button>
         )}
         <DockDivider />
-
-        {/* Canvas scenes */}
-        <DockIcon onClick={() => useCanvasStore.getState().loadStarterTemplate()} title="Reload the checkout starter template">
-          <RotateCcw size={15} />
-        </DockIcon>
-        <motion.button
-          type="button"
-          onClick={handleClear}
-          whileHover={clearArmed ? undefined : { scale: 1.06 }}
-          whileTap={clearArmed ? undefined : { scale: 0.92 }}
-          transition={spring}
-          title="Clear the whole canvas — click twice to confirm"
-          aria-label="Clear canvas (click again to confirm)"
-          className={`flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors ${clearToneDanger(clearArmed)}`}
-        >
-          {clearArmed ? <Check size={15} /> : <Eraser size={15} />}
-          <span className="hidden lg:inline">{clearArmed ? "Sure?" : "Clear"}</span>
-        </motion.button>
-
-        {/* SaaS FinOps HUD — collapsible, mounted only while open. */}
-        <DockIcon
-          onClick={() => setFinOpsOpen((open) => !open)}
-          title="FinOps HUD — live burn, per-million, egress, token economics, three-axis gauge"
-          ariaLabel="Toggle FinOps HUD"
-          label="FinOps"
-          active={finOpsOpen}
-        >
-          <Wallet size={15} />
-        </DockIcon>
 
         {/* Tools flyout */}
         <div className="relative">
@@ -763,6 +725,15 @@ export function FloatingToolbar() {
                 </ToolFlyoutRow>
                 <ToolFlyoutRow Icon={Box} label="K8s view" hint="Expand service → pods" onClick={expandSelectedToK8s} />
                 <ToolFlyoutRow
+                  Icon={Swords}
+                  label="Canvas red team"
+                  hint="7 attacks · defenses verified on your topology"
+                  onClick={() => {
+                    setToolsOpen(false);
+                    openWorkspacePanel("redteam");
+                  }}
+                />
+                <ToolFlyoutRow
                   Icon={LineChart}
                   label="Cost analysis"
                   hint="You decide the price · live bill"
@@ -773,6 +744,31 @@ export function FloatingToolbar() {
                 />
                 <ToolFlyoutRow Icon={ListChecks} label="Outline mode" hint="Screen-reader editor [o]" onClick={toggleOutline} active={outlineBadgeActive} />
                 <ToolFlyoutRow Icon={HelpCircle} label="Design Doctor" hint="14 architecture rules [d]" onClick={toggleDoctor} active={doctorBadgeActive} />
+                <ToolFlyoutRow
+                  Icon={RotateCcw}
+                  label="Starter template"
+                  hint="Reload the checkout architecture"
+                  onClick={() => {
+                    setToolsOpen(false);
+                    useCanvasStore.getState().loadStarterTemplate();
+                  }}
+                />
+                <ToolFlyoutRow
+                  Icon={Eraser}
+                  label={clearArmed ? "Click again to clear" : "Clear canvas"}
+                  hint={clearArmed ? "This removes every block and edge" : "Two-step, undoable reset"}
+                  onClick={handleClear}
+                  active={clearArmed}
+                />
+                <ToolFlyoutRow
+                  Icon={Wallet}
+                  label="FinOps HUD"
+                  hint="Live burn, egress and token economics"
+                  onClick={() => {
+                    setToolsOpen(false);
+                    setFinOpsOpen(true);
+                  }}
+                />
                 <ToolFlyoutRow Icon={FileJson} label="Export scene JSON" hint="Exact topology + scene name" onClick={exportSceneJson} />
                 <ToolFlyoutRow
                   Icon={Upload}
@@ -783,6 +779,13 @@ export function FloatingToolbar() {
                     sceneFileRef.current?.click();
                   }}
                 />
+                {/* Persistent, not toast-only: the design travels in the URL. */}
+                <p
+                  role="note"
+                  className="mb-1 mt-1 rounded-md border border-amber-500/30 bg-amber-500/[0.06] px-2 py-1.5 text-[10.5px] leading-relaxed text-amber-200/90"
+                >
+                  {SHARE_PRIVACY_WARNING}
+                </p>
                 <ToolFlyoutRow Icon={Share} label="Share" hint="Bounded /s link · JSON fallback" onClick={shareCanvas} />
               </motion.div>
             )}

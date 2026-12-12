@@ -20,6 +20,11 @@ vi.mock("./browserDatabase", () => ({
   getSysCraftDatabase: vi.fn(),
   migrateLegacyDatabases: vi.fn(async () => 0),
   deleteLegacyDatabases: vi.fn(async () => ({ deleted: [], failed: [], skipped: [] })),
+  deleteOwnedDatabases: vi.fn(async () => ({
+    deleted: ["syscraft_db_v1"],
+    failed: [],
+    skipped: ["syscanvas", "systemcanvas", "syscanvas_db_v1", "systemcanvas_db_v1"],
+  })),
 }));
 
 class MemoryStorage implements Storage {
@@ -135,7 +140,7 @@ describe("explicit merge versus replace restore", () => {
     database.tables.blueprints.rows.set(oldRow.id, oldRow);
     storage.setItem("syscraft.practice.settings", '{"dailyCap":20,"catchUpMode":false}');
 
-    const result = await importBackup(JSON.stringify(validBackup({ "syscraft.future.key": "value" })));
+    const result = await importBackup(JSON.stringify(validBackup({ "syscraft.start.banner": "hidden" })));
 
     expect(result).toEqual({ ok: true, rows: 1, keys: 1 });
     expect(Array.from(database.tables.blueprints.rows.keys())).toEqual(["bp_old", "bp_1"]);
@@ -151,7 +156,7 @@ describe("explicit merge versus replace restore", () => {
     storage.setItem(BRIDGE_TOKEN_STORAGE_KEY, "secret-token");
     storage.setItem("other.app", "unrelated");
 
-    const backup = validBackup({ "syscraft.b": "new-b" });
+    const backup = validBackup({ "syscraft.railWidth": "240" });
     const result = await importBackup(JSON.stringify(backup), { mode: "replace" });
 
     expect(result.ok).toBe(true);
@@ -161,7 +166,7 @@ describe("explicit merge versus replace restore", () => {
     expect(Array.from(database.tables.blueprints.rows.keys())).toEqual(["bp_1"]);
     expect(storage.getItem("syscraft.a")).toBeNull();
     expect(storage.getItem("syscanvas.completedLessons.v1")).toBeNull();
-    expect(storage.getItem("syscraft.b")).toBe("new-b");
+    expect(storage.getItem("syscraft.railWidth")).toBe("240");
     expect(storage.getItem(BYOK_STORAGE_KEY)).toBe("my-provider-key");
     expect(storage.getItem(BRIDGE_TOKEN_STORAGE_KEY)).toBe("secret-token");
     expect(storage.getItem("other.app")).toBe("unrelated");
@@ -170,28 +175,32 @@ describe("explicit merge versus replace restore", () => {
   it("replace rolls back both stores when a localStorage write fails", async () => {
     const oldRow = { id: "bp_old", name: "Old", updatedAt: "2025-01-01T00:00:00.000Z", payload: "{}" };
     database.tables.blueprints.rows.set(oldRow.id, oldRow);
-    storage.setItem("syscraft.a", "old-a");
-    storage.failOnKey = "syscraft.b";
+    const settingsKey = "syscraft.practice.settings";
+    storage.setItem(settingsKey, '{"dailyCap":10,"catchUpMode":false}');
+    storage.failOnKey = "syscraft.railWidth";
 
-    const result = await importBackup(JSON.stringify(validBackup({ "syscraft.b": "new-b" })), {
-      mode: "replace",
-    });
+    const result = await importBackup(
+      JSON.stringify(validBackup({ "syscraft.railWidth": "240" })),
+      { mode: "replace" },
+    );
 
     expect(result.ok).toBe(false);
     expect(result.error).toContain("prior data was restored");
     expect(result.mode).toBe("replace");
     expect(Array.from(database.tables.blueprints.rows.keys())).toEqual(["bp_old"]);
-    expect(storage.getItem("syscraft.a")).toBe("old-a");
+    expect(storage.getItem(settingsKey)).toBe('{"dailyCap":10,"catchUpMode":false}');
   });
 
   it("replace reports an incomplete localStorage rollback honestly", async () => {
-    storage.setItem("syscraft.a", "old-a");
-    storage.failOnKey = "syscraft.b";
-    storage.failOnRemove = "syscraft.a";
+    const settingsKey = "syscraft.practice.settings";
+    storage.setItem(settingsKey, '{"dailyCap":10,"catchUpMode":false}');
+    storage.failOnKey = "syscraft.railWidth";
+    storage.failOnRemove = settingsKey;
 
-    const result = await importBackup(JSON.stringify(validBackup({ "syscraft.b": "new-b" })), {
-      mode: "replace",
-    });
+    const result = await importBackup(
+      JSON.stringify(validBackup({ "syscraft.railWidth": "240" })),
+      { mode: "replace" },
+    );
 
     expect(result.ok).toBe(false);
     expect(result.error).toContain("rollback was incomplete");

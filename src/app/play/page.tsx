@@ -30,6 +30,22 @@ export default function PlayPage() {
             and keep your bests on-device.
           </p>
         </header>
+        <Link
+          href="/survival"
+          className="group mt-6 flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.06] p-4 transition-colors hover:border-emerald-400/60 hover:bg-emerald-500/[0.1]"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-[18px] text-emerald-300">
+            ▶
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[14px] font-semibold text-zinc-100">Server Survival</span>
+            <span className="block text-[12px] leading-relaxed text-zinc-400">
+              The tower-defense game that teaches cloud architecture: place primitives, serve typed traffic,
+              survive DDoS waves, and read the post-mortem when reputation runs out.
+            </span>
+          </span>
+          <span className="text-[16px] text-zinc-500 transition-transform group-hover:translate-x-0.5 group-hover:text-emerald-300">→</span>
+        </Link>
         <div className="mt-8">
           <PlayArena />
         </div>

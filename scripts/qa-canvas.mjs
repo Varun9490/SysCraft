@@ -134,7 +134,7 @@ async function readMetrics(page) {
       const match = text.match(re);
       return match ? Number(match[1]) : null;
     };
-    const rpsMatch = text.match(/\brps\s+([\d.]+)(k)?\b/i);
+    const rpsMatch = text.match(/\b(?:rps|req\/s)\s+([\d.]+)(k)?\b/i);
     return {
       live: /\blive\b/i.test(text),
       rps: rpsMatch ? Number(rpsMatch[1]) * (rpsMatch[2] ? 1000 : 1) : null,

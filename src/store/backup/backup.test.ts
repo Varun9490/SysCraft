@@ -8,6 +8,7 @@ import {
 } from "../canvasPersistence";
 import { exportBackup, importBackup, wipeLocalData } from "../db";
 import { getSysCraftDatabase } from "./browserDatabase";
+import { MIGRATION_TOMBSTONE_KEY } from "./registry";
 import {
   BACKUP_FORMAT,
   BYOK_STORAGE_KEY,
@@ -251,13 +252,13 @@ describe("full local backup, import, and wipe", () => {
   it("restores main and lab canvas scopes from a full backup", async () => {
     const mainKey = CANVAS_STORAGE_KEY;
     const labKey = canvasStorageKeyForScope("lab:bitly-url-shortener");
-    const backup = validBackup({ [mainKey]: "main-canvas", [labKey]: "lab-canvas" });
+    const backup = validBackup({ [mainKey]: canvasState("Main"), [labKey]: canvasState("Lab") });
 
     const result = await importBackup(JSON.stringify(backup));
 
     expect(result).toEqual({ ok: true, rows: 0, keys: 2 });
-    expect(storage.getItem(mainKey)).toBe("main-canvas");
-    expect(storage.getItem(labKey)).toBe("lab-canvas");
+    expect(storage.getItem(mainKey)).toContain('"sceneName":"Main"');
+    expect(storage.getItem(labKey)).toContain('"sceneName":"Lab"');
   });
 
   it("ignores BYOK credentials in older v1 backups without overwriting the secret", async () => {
@@ -400,10 +401,15 @@ describe("full local backup, import, and wipe", () => {
     useDatabase();
     const oldRow = { id: "bp_old", name: "Old", updatedAt: "2025-01-01T00:00:00.000Z", payload: "{}" };
     fake.tables.blueprints.rows.set(oldRow.id, oldRow);
-    storage.setItem("syscraft.a", "old-a");
-    storage.setItem("syscraft.b", "old-b");
+    const settingsKey = "syscraft.practice.settings";
+    const railKey = "syscraft.railWidth";
+    storage.setItem(settingsKey, '{"dailyCap":10,"catchUpMode":false}');
+    storage.setItem(railKey, "200");
     fake.tables.simRecordings.bulkPut.mockRejectedValueOnce(new Error("Database failure"));
-    const backup = validBackup({ "syscraft.a": "new-a", "syscraft.b": "new-b" });
+    const backup = validBackup({
+      [settingsKey]: '{"dailyCap":20,"catchUpMode":false}',
+      [railKey]: "240",
+    });
 
     const result = await importBackup(JSON.stringify(backup));
 
@@ -411,8 +417,8 @@ describe("full local backup, import, and wipe", () => {
     expect(result.error).toContain("prior data was restored");
     expect(await fake.tables.blueprints.toArray()).toEqual([oldRow]);
     expect(fake.tables.simRecordings.rows.size).toBe(0);
-    expect(storage.getItem("syscraft.a")).toBe("old-a");
-    expect(storage.getItem("syscraft.b")).toBe("old-b");
+    expect(storage.getItem(settingsKey)).toBe('{"dailyCap":10,"catchUpMode":false}');
+    expect(storage.getItem(railKey)).toBe("200");
     expect(fake.database.transaction).toHaveBeenCalledTimes(1);
   });
 
@@ -420,16 +426,21 @@ describe("full local backup, import, and wipe", () => {
     useDatabase();
     const oldRow = { id: "bp_old", name: "Old", updatedAt: "2025-01-01T00:00:00.000Z", payload: "{}" };
     fake.tables.blueprints.rows.set(oldRow.id, oldRow);
-    storage.setItem("syscraft.a", "old-a");
-    storage.failOnKey = "syscraft.b";
-    const backup = validBackup({ "syscraft.a": "new-a", "syscraft.b": "new-b" });
+    const settingsKey = "syscraft.practice.settings";
+    const railKey = "syscraft.railWidth";
+    storage.setItem(settingsKey, '{"dailyCap":10,"catchUpMode":false}');
+    storage.failOnKey = railKey;
+    const backup = validBackup({
+      [settingsKey]: '{"dailyCap":20,"catchUpMode":false}',
+      [railKey]: "240",
+    });
 
     const result = await importBackup(JSON.stringify(backup));
 
     expect(result.ok).toBe(false);
     expect(await fake.tables.blueprints.toArray()).toEqual([oldRow]);
-    expect(storage.getItem("syscraft.a")).toBe("old-a");
-    expect(storage.getItem("syscraft.b")).toBeNull();
+    expect(storage.getItem(settingsKey)).toBe('{"dailyCap":10,"catchUpMode":false}');
+    expect(storage.getItem(railKey)).toBeNull();
   });
 
   it("discards a pending canvas autosave so it cannot overwrite an import", async () => {
@@ -462,7 +473,10 @@ describe("full local backup, import, and wipe", () => {
 
     expect(result).toBe(true);
     for (const tableName of SYSCRAFT_TABLE_NAMES) expect(fake.tables[tableName].rows.size).toBe(0);
-    expect(Array.from(storage.values.entries())).toEqual([["other.app", "unrelated"]]);
+    // Unrelated data survives; the tombstone control record is preserved.
+    expect(storage.getItem("other.app")).toBe("unrelated");
+    expect(storage.getItem(MIGRATION_TOMBSTONE_KEY)).not.toBeNull();
+    expect(storage.length).toBe(2);
     expect(fake.database.transaction).toHaveBeenCalledWith(
       "rw",
       [...SYSCRAFT_TABLE_NAMES],

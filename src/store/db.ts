@@ -15,14 +15,21 @@ import {
 } from "./backup/schema";
 import { validateBackupJson } from "./backup/validation";
 import {
+  databaseRowKey,
   deleteWebLlmCaches,
   deleteWebLlmOpfs,
+  isLocalStorageTombstoned,
   LEGACY_STORAGE_PREFIXES,
   listOwnedStorageKeys,
+  markDatabaseRowsDeleted,
+  markDatabasesDeleted,
+  markLocalStorageDeleted,
+  MIGRATION_TOMBSTONE_KEY,
   OWNED_SESSION_KEYS,
   removeStorageKeys,
   validateStorageValue,
   type CacheDeletionReport,
+  type KeyDeletionReport,
   type OpfsDeletionReport,
 } from "./backup/registry";
 import type { DatabaseDeletionReport } from "./backup/browserDatabase";
@@ -80,15 +87,21 @@ async function retryStorage<T>(operation: () => T, attempts = 3): Promise<T> {
  */
 export async function migrateLegacyDatabases(): Promise<number> {
   if (!isIndexedDbAvailable() || legacyMigrationRan) return 0;
-  legacyMigrationRan = true;
   try {
-    const { migrateLegacyDatabases: migrateBrowserDatabase } = await import("./backup/browserDatabase");
-    const copied = await migrateBrowserDatabase();
+    const { migrateLegacyDatabasesDetailed: migrateBrowserDatabase } = await import("./backup/browserDatabase");
+    const report = await migrateBrowserDatabase();
     // LocalStorage migration is independent of Dexie: legacy preference keys
     // must move even when the legacy database was empty or unreadable.
     await runLocalStorageMigrations();
-    return copied;
+    // Only settle the one-shot flag when every table/database succeeded;
+    // failures stay retryable on the next boot.
+    const failures =
+      (Array.isArray(report.failedDatabases) ? report.failedDatabases.length : 0) +
+      (Array.isArray(report.failedTables) ? report.failedTables.length : 0);
+    if (failures === 0) legacyMigrationRan = true;
+    return report.copied;
   } catch {
+    legacyMigrationRan = false;
     return 0;
   }
 }
@@ -103,9 +116,10 @@ export async function runLocalStorageMigrations(): Promise<number> {
   if (typeof window === "undefined") return 0;
   let migrated = 0;
   try {
+    const storage = window.localStorage;
     const keys: string[] = [];
-    for (let i = 0; i < window.localStorage.length; i += 1) {
-      const key = window.localStorage.key(i);
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
       if (key) keys.push(key);
     }
     for (const key of keys) {
@@ -113,12 +127,18 @@ export async function runLocalStorageMigrations(): Promise<number> {
       if (!prefix) continue;
       const suffix = key.slice(prefix.length);
       const nextKey = `syscraft.${suffix}`;
-      const value = await retryStorage(() => window.localStorage.getItem(key));
+      // A tombstone records deliberate deletion of the current key. Never
+      // infer "never migrated" from absence, and retire the stale legacy key.
+      if (isLocalStorageTombstoned(nextKey, storage)) {
+        await retryStorage(() => storage.removeItem(key));
+        continue;
+      }
+      const value = await retryStorage(() => storage.getItem(key));
       if (value === null) continue;
       if (!validateStorageValue(nextKey, value)) continue;
-      const current = await retryStorage(() => window.localStorage.getItem(nextKey));
+      const current = await retryStorage(() => storage.getItem(nextKey));
       if (current !== null) continue;
-      await retryStorage(() => window.localStorage.setItem(nextKey, value));
+      await retryStorage(() => storage.setItem(nextKey, value));
       migrated += 1;
     }
   } catch {
@@ -186,6 +206,13 @@ export async function deleteBlueprint(id: string): Promise<boolean> {
     const database = await loadBrowserDatabase();
     if (!database) return false;
     await database.blueprints.delete(id);
+    // Record the deletion before returning so a later boot cannot recover the
+    // same row from a legacy database.
+    try {
+      markDatabaseRowsDeleted(typeof window === "undefined" ? null : window.localStorage, "blueprints", [id]);
+    } catch {
+      /* tombstone is best-effort; the row itself is already gone */
+    }
     return true;
   } catch {
     return false;
@@ -411,13 +438,17 @@ export async function importBackup(json: string, options: ImportOptions = {}): P
           const owned = listOwnedStorageKeys(storage);
           // Legacy keys are not backed up; removing them stops a later boot
           // from migrating deleted progress back into the current namespace.
-          return [...owned.localStorage, ...owned.legacyLocalStorage].filter((key) => !backupKeys.has(key));
+          // The tombstone control record is never part of the restore payload.
+          return [...owned.localStorage, ...owned.legacyLocalStorage].filter(
+            (key) => key !== MIGRATION_TOMBSTONE_KEY && !backupKeys.has(key),
+          );
         })()
       : [];
 
   let previous: Map<string, string | null> | null = null;
   let storageTouched = false;
   let removedRows = 0;
+  const removedRowKeys: Partial<Record<(typeof SYSCRAFT_TABLE_NAMES)[number], string[]>> = {};
   try {
     if (storage) previous = snapshotLocalStorage(storage, [...backupKeys, ...doomed]);
     // A queued canvas autosave must not overwrite the restored canvas later.
@@ -427,7 +458,11 @@ export async function importBackup(json: string, options: ImportOptions = {}): P
       await database.transaction("rw", [...SYSCRAFT_TABLE_NAMES], async () => {
         if (mode === "replace") {
           for (const tableName of SYSCRAFT_TABLE_NAMES) {
-            removedRows += (await database.table(tableName).toArray()).length;
+            const rows = await database.table(tableName).toArray();
+            removedRows += rows.length;
+            removedRowKeys[tableName] = rows
+              .map((row) => databaseRowKey(tableName, row))
+              .filter((key): key is string => key !== null);
             await database.table(tableName).clear();
           }
         }
@@ -448,6 +483,15 @@ export async function importBackup(json: string, options: ImportOptions = {}): P
         for (const key of doomed) storage.removeItem(key);
       }
       writeLocalStorage(storage, validated.backup.localStorage);
+    }
+
+    if (mode === "replace") {
+      // Tombstones are written only after a successful commit; a rolled-back
+      // replace must leave legacy recovery available for the restored data.
+      markLocalStorageDeleted(storage, doomed);
+      for (const tableName of SYSCRAFT_TABLE_NAMES) {
+        markDatabaseRowsDeleted(storage, tableName, removedRowKeys[tableName] ?? []);
+      }
     }
 
     const result: ImportResult = {
@@ -472,65 +516,160 @@ export async function importBackup(json: string, options: ImportOptions = {}): P
   }
 }
 
-/** Legacy database deletion is best-effort in the simple wipe contract. */
-async function deleteLegacyDatabasesSafely(): Promise<DatabaseDeletionReport | null> {
+/** One database-deletion plan covering the current DB and every legacy DB. */
+async function deleteOwnedDatabasesOnce(): Promise<DatabaseDeletionReport | null> {
   try {
     const module = await import("./backup/browserDatabase");
-    if (typeof module.deleteLegacyDatabases !== "function") return null;
-    return await module.deleteLegacyDatabases();
+    const operation = module.deleteOwnedDatabases ?? module.deleteLegacyDatabases;
+    if (typeof operation !== "function") return null;
+    return await operation();
   } catch {
     return null;
   }
 }
 
-/** Delete every SysCraft-owned byte, including BYOK, but no unrelated origin data. */
-export async function wipeLocalData(): Promise<boolean> {
-  let database: BrowserDatabase | null;
+interface CoreWipeResult {
+  ok: boolean;
+  indexedDbAvailable: boolean;
+  localStorageDeleted: string[];
+  legacyStorageDeleted: string[];
+  secretsDeleted: string[];
+  sessionStorageDeleted: string[];
+  storageFailures: string[];
+  sessionFailures: string[];
+  databaseFailures: string[];
+  databaseTablesCleared: number;
+  databases: DatabaseDeletionReport | null;
+  tombstonedKeys: number;
+}
+
+/**
+ * Actual wipe work, shared by the boolean facade and the detailed report.
+ * Database deletion happens here exactly once and includes the current DB.
+ */
+async function performLocalWipe(): Promise<CoreWipeResult> {
+  const result: CoreWipeResult = {
+    ok: false,
+    indexedDbAvailable: isIndexedDbAvailable(),
+    localStorageDeleted: [],
+    legacyStorageDeleted: [],
+    secretsDeleted: [],
+    sessionStorageDeleted: [],
+    storageFailures: [],
+    sessionFailures: [],
+    databaseFailures: [],
+    databaseTablesCleared: 0,
+    databases: null,
+    tombstonedKeys: 0,
+  };
+
+  let database: BrowserDatabase | null = null;
   try {
     database = (await loadBrowserDatabase()) ?? null;
-  } catch {
-    return false;
+  } catch (error) {
+    result.databaseFailures.push(`IndexedDB could not be opened: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   let storage: Storage | null = null;
   try {
     storage = typeof window === "undefined" ? null : window.localStorage;
   } catch {
-    return false;
+    result.storageFailures.push("Local storage is unavailable.");
+  }
+
+  const owned = listOwnedStorageKeys(storage);
+  // The tombstone control record is deliberately preserved across a wipe.
+  const currentKeys = owned.localStorage.filter((key) => key !== MIGRATION_TOMBSTONE_KEY);
+  const doomed = [...currentKeys, ...owned.legacyLocalStorage, ...owned.secrets];
+  const rowKeys: Partial<Record<(typeof SYSCRAFT_TABLE_NAMES)[number], string[]>> = {};
+  if (database) {
+    for (const tableName of SYSCRAFT_TABLE_NAMES) {
+      try {
+        const rows = await database.table(tableName).toArray();
+        rowKeys[tableName] = rows
+          .map((row) => databaseRowKey(tableName, row))
+          .filter((key): key is string => key !== null);
+      } catch (error) {
+        result.databaseFailures.push(
+          `Table ${tableName} could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
   }
 
   let previous: Map<string, string | null> | null = null;
-  let storageTouched = false;
+  let failed = false;
   try {
-    const owned = listOwnedStorageKeys(storage);
-    // Current keys, legacy namespaces, and credentials are all in scope.
-    const doomed = [...owned.localStorage, ...owned.legacyLocalStorage, ...owned.secrets];
     if (storage) previous = snapshotLocalStorage(storage, doomed);
-
     // Cancel queued autosaves only after storage access and snapshots succeed.
     discardPendingCanvasWrite();
 
+    let removal: KeyDeletionReport = { deleted: [], failed: [] };
     if (database) {
       await database.transaction("rw", [...SYSCRAFT_TABLE_NAMES], async () => {
-        if (storage) {
-          storageTouched = true;
-          for (const key of doomed) storage.removeItem(key);
-        }
+        removal = removeStorageKeys(storage, doomed);
         for (const tableName of SYSCRAFT_TABLE_NAMES) {
           await database.table(tableName).clear();
+          // Count only clears the database actually confirmed.
+          result.databaseTablesCleared += 1;
         }
       });
-    } else if (storage) {
-      storageTouched = true;
-      for (const key of doomed) storage.removeItem(key);
+    } else {
+      removal = removeStorageKeys(storage, doomed);
     }
-    // Removing the legacy databases stops migrations from recreating a wipe.
-    await deleteLegacyDatabasesSafely();
-    return true;
-  } catch {
-    if (storageTouched && storage && previous) restoreLocalStorage(storage, previous);
-    return false;
+
+    if (!failed) {
+      result.localStorageDeleted = removal.deleted.filter((key) => currentKeys.includes(key));
+      result.legacyStorageDeleted = removal.deleted.filter((key) => owned.legacyLocalStorage.includes(key));
+      result.secretsDeleted = removal.deleted.filter((key) => owned.secrets.includes(key));
+      // Tombstones are recorded only after a successful mutation; a rollback
+      // must not suppress legitimate legacy recovery of restored data.
+      const tombstoned = [...currentKeys, ...owned.legacyLocalStorage];
+      if (markLocalStorageDeleted(storage, tombstoned)) result.tombstonedKeys = tombstoned.length;
+      for (const tableName of SYSCRAFT_TABLE_NAMES) {
+        markDatabaseRowsDeleted(storage, tableName, rowKeys[tableName] ?? []);
+      }
+    }
+    for (const failure of removal.failed) {
+      result.storageFailures.push(`Storage key ${failure.key}: ${failure.error}`);
+    }
+  } catch (error) {
+    failed = true;
+    if (storage && previous) restoreLocalStorage(storage, previous);
+    result.databaseTablesCleared = 0;
+    result.localStorageDeleted = [];
+    result.legacyStorageDeleted = [];
+    result.secretsDeleted = [];
+    result.storageFailures.push(`Wipe transaction failed: ${error instanceof Error ? error.message : String(error)}`);
   }
+
+  try {
+    if (typeof window !== "undefined") {
+      const removed = removeStorageKeys(window.sessionStorage, OWNED_SESSION_KEYS);
+      result.sessionStorageDeleted = removed.deleted;
+      for (const failure of removed.failed) result.sessionFailures.push(`Session key ${failure.key}: ${failure.error}`);
+    }
+  } catch (error) {
+    result.sessionFailures.push(`Session storage unavailable: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  if (result.indexedDbAvailable) {
+    result.databases = await deleteOwnedDatabasesOnce();
+    for (const failure of result.databases?.failed ?? []) {
+      result.databaseFailures.push(`Database ${failure.name}: ${failure.error}`);
+    }
+    if (result.databases) markDatabasesDeleted(storage, result.databases.deleted);
+  } else {
+    result.databaseFailures.push("IndexedDB unavailable; no database records were deleted.");
+  }
+
+  result.ok = !failed && result.storageFailures.length === 0;
+  return result;
+}
+
+/** Delete every SysCraft-owned byte, including BYOK, but no unrelated origin data. */
+export async function wipeLocalData(): Promise<boolean> {
+  return (await performLocalWipe()).ok;
 }
 
 export interface DeleteAllReport {
@@ -541,9 +680,10 @@ export interface DeleteAllReport {
   secretsDeleted: string[];
   sessionStorageDeleted: string[];
   databaseTablesCleared: number;
-  legacyDatabases: DatabaseDeletionReport | null;
+  databases: DatabaseDeletionReport | null;
   aiCaches: CacheDeletionReport | null;
   opfs: OpfsDeletionReport | null;
+  tombstonedKeys: number;
 }
 
 /**
@@ -554,50 +694,22 @@ export interface DeleteAllReport {
 export async function deleteAllLocalData(
   options: { includeAiCaches?: boolean } = {},
 ): Promise<DeleteAllReport> {
+  const core = await performLocalWipe();
   const report: DeleteAllReport = {
-    ok: false,
-    errors: [],
-    localStorageDeleted: [],
-    legacyStorageDeleted: [],
-    secretsDeleted: [],
-    sessionStorageDeleted: [],
-    databaseTablesCleared: 0,
-    legacyDatabases: null,
+    ok: core.ok,
+    errors: [...core.storageFailures, ...core.sessionFailures, ...core.databaseFailures],
+    localStorageDeleted: core.localStorageDeleted,
+    legacyStorageDeleted: core.legacyStorageDeleted,
+    secretsDeleted: core.secretsDeleted,
+    sessionStorageDeleted: core.sessionStorageDeleted,
+    databaseTablesCleared: core.databaseTablesCleared,
+    databases: core.databases,
     aiCaches: null,
     opfs: null,
+    tombstonedKeys: core.tombstonedKeys,
   };
-
-  let storage: Storage | null = null;
-  try {
-    storage = typeof window === "undefined" ? null : window.localStorage;
-  } catch {
-    /* storage disabled; the wipe reports its own failure below */
-  }
-  const owned = listOwnedStorageKeys(storage);
-
-  const wiped = await wipeLocalData();
-  if (!wiped) {
+  if (!core.ok) {
     report.errors.push("Local storage or IndexedDB could not be cleared; no data was reported as deleted.");
-  } else {
-    report.localStorageDeleted = owned.localStorage;
-    report.legacyStorageDeleted = owned.legacyLocalStorage;
-    report.secretsDeleted = owned.secrets;
-    report.databaseTablesCleared = SYSCRAFT_TABLE_NAMES.length;
-  }
-
-  try {
-    if (typeof window !== "undefined") {
-      const removed = removeStorageKeys(window.sessionStorage, OWNED_SESSION_KEYS);
-      report.sessionStorageDeleted = removed.deleted;
-      for (const failure of removed.failed) report.errors.push(`Session key ${failure.key}: ${failure.error}`);
-    }
-  } catch (error) {
-    report.errors.push(`Session storage unavailable: ${error instanceof Error ? error.message : String(error)}`);
-  }
-
-  report.legacyDatabases = await deleteLegacyDatabasesSafely();
-  for (const failure of report.legacyDatabases?.failed ?? []) {
-    report.errors.push(`Legacy database ${failure.name}: ${failure.error}`);
   }
 
   if (options.includeAiCaches) {
@@ -609,6 +721,6 @@ export async function deleteAllLocalData(
     if (report.opfs.error) report.errors.push(`AI model files: ${report.opfs.error}`);
   }
 
-  report.ok = wiped && report.errors.length === 0;
+  report.ok = report.ok && report.errors.length === 0;
   return report;
 }

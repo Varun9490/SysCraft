@@ -7,13 +7,7 @@ import { useCanvasStore } from "@/store/useCanvasStore";
 import { useSimStore } from "@/store/useSimStore";
 import type { PacketEvent } from "@/types/simulation";
 
-/**
- * Packet X-Ray drawer. Shows deterministic packet metadata, the hop waterfall,
- * HTTP status and drop reason (429 / 503 / 504) for a selected particle.
- * The parent mounts this component only while the drawer is open, so none of
- * the waterfall/span work runs for a closed panel.
- */
-
+/** Synthetic packet/trace evidence for the selected DVR frame. */
 interface PacketXRayDrawerProps {
   open: boolean;
   onClose: () => void;
@@ -33,26 +27,28 @@ const STATUS_TONE: Record<PacketEvent["status"], string> = {
 function PacketBody({ packet }: { packet: PacketEvent | null }) {
   const latestTrace = useSimStore((s) => s.latestTrace);
   const nodes = useCanvasStore((s) => s.nodes);
-  const labelFor = (id: string) => String(nodes.find((n) => n.id === id)?.data.label ?? id);
+  const labelFor = (id: string) => String(nodes.find((node) => node.id === id)?.data.label ?? id);
 
   const spans = useMemo(
     () => (packet && latestTrace?.traceId === packet.traceId ? latestTrace.spans : []),
     [packet, latestTrace],
   );
-  const total = useMemo(
-    () => spans.reduce((sum, span) => sum + span.networkLatencyMs + span.durationMs, 0) || 1,
-    [spans],
-  );
+  const total = useMemo(() => {
+    const matching = latestTrace?.traceId === packet?.traceId ? latestTrace : null;
+    return matching && matching.totalDurationMs > 0
+      ? matching.totalDurationMs
+      : spans.reduce((sum, span) => sum + span.networkLatencyMs + span.durationMs, 0) || 1;
+  }, [packet?.traceId, latestTrace, spans]);
 
   if (!packet) {
     return (
       <div className="space-y-3 text-[12px] text-zinc-400">
         <p className="rounded-md border border-zinc-800 bg-zinc-900/60 p-3 leading-relaxed">
-          Arm particle picking, then click a moving packet on any edge. You can also choose one
-          from the sampled packet list below. Every packet is deterministic for its DVR frame.
+          Arm particle picking, then click a packet on any edge. Successful and failed packets are
+          pickable. These are synthetic trace/packet samples from the demo model, not a benchmark.
         </p>
         <p className="text-[11px] text-zinc-500">
-          Status vocabulary: 200 ok · 429 rate_limited · 503 circuit_open/dependency_down/overload ·
+          Status vocabulary: 200 ok · 429 rate_limited · 503 circuit_open/dependency_down/packet_loss/overload ·
           504 timeout.
         </p>
       </div>
@@ -66,14 +62,26 @@ function PacketBody({ packet }: { packet: PacketEvent | null }) {
     ["tick", String(packet.tick)],
     ["hop", `${packet.hopIndex + 1}/${Math.max(1, packet.pathNodeIds.length)}`],
     ["service", `${fmtMs(packet.serviceMs)} · ${packet.serviceName}`],
+    ["queue", fmtMs(packet.queueMs ?? 0)],
     ["wire (1-way)", fmtMs(packet.networkLatencyMs)],
     ["emitted at", fmtMs(packet.emittedAtMs)],
     ["edge rps", packet.attributes["syscraft.edge_rps"] ?? "0"],
     ["p99", fmtMs(Number(packet.attributes["syscraft.p99_ms"] ?? 0))],
   ];
 
+  const evidence: Array<[string, string]> = [
+    ["sampled error rate", packet.attributes["syscraft.sampled_error_rate"] ?? "0"],
+    ["drop draw", packet.attributes["syscraft.drop_draw"] ?? "0"],
+    ["node dropped rps", packet.attributes["syscraft.dropped_rps"] ?? "0"],
+    ["chaos", packet.attributes["syscraft.chaos_kind"] ?? "none"],
+    ["circuit", packet.attributes["syscraft.circuit_state"] ?? "closed"],
+  ];
+
   return (
     <div className="space-y-3">
+      <p className="rounded border border-amber-500/20 bg-amber-500/5 px-2 py-1.5 text-[10.5px] leading-relaxed text-amber-200/80">
+        Synthetic trace and packet evidence from the demo model — not a benchmark.
+      </p>
       <div className="flex items-center gap-2">
         <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${STATUS_TONE[packet.status]}`}>
           {packet.httpStatus} · {packet.dropReason}
@@ -92,30 +100,43 @@ function PacketBody({ packet }: { packet: PacketEvent | null }) {
 
       <div className="rounded-md border border-zinc-800 bg-zinc-900/60 p-2">
         <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
-          <Network size={12} className="text-sky-300" /> Hop waterfall
+          <Network size={12} className="text-sky-300" /> Hop waterfall · network / queue / service
         </p>
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           {packet.pathNodeIds.map((nodeId, index) => {
             const span = spans[index];
             const wire = span?.networkLatencyMs ?? (index === packet.hopIndex ? packet.networkLatencyMs : 0);
-            const service = span?.durationMs ?? (index === packet.hopIndex ? packet.serviceMs : 0);
+            const queue = span?.queueMs ?? (index === packet.hopIndex ? packet.queueMs ?? 0 : 0);
+            const service = span?.serviceMs ?? (index === packet.hopIndex ? packet.serviceMs : 0);
             const failed = span?.status === "error" || (index === packet.hopIndex && packet.status !== "ok");
-            const offsetPct = spans.length > 0 && total > 0
-              ? Math.min(100, (((spans[index]?.startTimeMs ?? 0) / total) * 100))
-              : 0;
-            const widthPct = total > 0 ? Math.max(1.5, (((wire + service) / total) * 100)) : 2;
+            const startMs = span?.startTimeMs ?? (index === 0 ? 0 : packet.emittedAtMs);
+            const offsetPct = Math.min(100, (startMs / total) * 100);
+            const wirePct = Math.max(0, Math.min(100 - offsetPct, (wire / total) * 100));
+            const queuePct = Math.max(0, Math.min(100 - offsetPct - wirePct, (queue / total) * 100));
+            const servicePct = Math.max(0, Math.min(100 - offsetPct - wirePct - queuePct, (service / total) * 100));
             return (
               <div key={`${nodeId}-${index}`}>
                 <div className="flex justify-between text-[10px] tabular-nums">
                   <span className="truncate text-zinc-300">{index + 1}. {labelFor(nodeId)}</span>
                   <span className={failed ? "text-red-300" : "text-zinc-400"}>
-                    +{fmtMs(wire)} / {fmtMs(service)}
+                    {fmtMs(wire)} / {fmtMs(queue)} / {fmtMs(service)}
                   </span>
                 </div>
                 <div className="relative h-2 rounded bg-zinc-950">
                   <div
-                    className={`absolute top-0 h-full rounded ${failed ? "bg-red-400" : "bg-sky-400"}`}
-                    style={{ left: `${offsetPct}%`, width: `${widthPct}%` }}
+                    className={`absolute top-0 h-full rounded-sm ${failed ? "bg-red-400" : "bg-sky-400"}`}
+                    style={{ left: `${offsetPct}%`, width: `${wirePct}%` }}
+                    title={`Network ${fmtMs(wire)}`}
+                  />
+                  <div
+                    className={`absolute top-0 h-full ${failed ? "bg-amber-400" : "bg-violet-400"}`}
+                    style={{ left: `${offsetPct + wirePct}%`, width: `${queuePct}%` }}
+                    title={`Queue ${fmtMs(queue)}`}
+                  />
+                  <div
+                    className={`absolute top-0 h-full rounded-r ${failed ? "bg-red-300" : "bg-emerald-400"}`}
+                    style={{ left: `${offsetPct + wirePct + queuePct}%`, width: `${servicePct}%` }}
+                    title={`Service ${fmtMs(service)}`}
                   />
                 </div>
               </div>
@@ -124,9 +145,21 @@ function PacketBody({ packet }: { packet: PacketEvent | null }) {
         </div>
       </div>
 
+      <div className="rounded-md border border-zinc-800 bg-zinc-900/60 p-2">
+        <p className="mb-1 text-[11px] font-semibold text-zinc-200">Replay-faithful drop evidence</p>
+        <div className="grid grid-cols-2 gap-1">
+          {evidence.map(([key, value]) => (
+            <div key={key} className="flex justify-between gap-2 font-mono text-[10px]">
+              <span className="text-zinc-500">{key}</span>
+              <span className="truncate text-zinc-300" title={value}>{value}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
       {spans.length > 0 && (
         <div className="rounded-md border border-zinc-800 bg-zinc-900/60 p-2">
-          <p className="mb-1 text-[11px] font-semibold text-zinc-200">OpenTelemetry attributes</p>
+          <p className="mb-1 text-[11px] font-semibold text-zinc-200">Synthetic OpenTelemetry attributes</p>
           <pre className="max-h-28 overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-zinc-400">
             {JSON.stringify(spans[Math.min(packet.hopIndex, spans.length - 1)]?.attributes ?? {}, null, 2)}
           </pre>
@@ -144,7 +177,7 @@ export function PacketXRayDrawer({ open, onClose }: PacketXRayDrawerProps) {
   const xRayArmed = useSimStore((s) => s.xRayArmed);
 
   const selected = useMemo(
-    () => packetEvents.find((p) => p.packetId === selectedPacketId) ?? null,
+    () => packetEvents.find((packet) => packet.packetId === selectedPacketId) ?? null,
     [packetEvents, selectedPacketId],
   );
 
@@ -170,7 +203,7 @@ export function PacketXRayDrawer({ open, onClose }: PacketXRayDrawerProps) {
               ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
               : "border-zinc-700 text-zinc-300 hover:bg-zinc-800"
           }`}
-          title="Click a moving particle to inspect it"
+          title="Click any packet particle, including failed packets, to inspect it"
         >
           <Swords size={12} /> {xRayArmed ? "Pick a particle…" : "Pick particle"}
         </button>
@@ -189,7 +222,7 @@ export function PacketXRayDrawer({ open, onClose }: PacketXRayDrawerProps) {
 
         <div className="mt-4 border-t border-zinc-800 pt-2">
           <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300">
-            <Activity size={12} className="text-emerald-300" /> Sampled packets ({packetEvents.length})
+            <Activity size={12} className="text-emerald-300" /> Synthetic packet samples ({packetEvents.length})
           </p>
           <div className="space-y-1">
             {packetEvents.map((packet) => (
@@ -212,7 +245,7 @@ export function PacketXRayDrawer({ open, onClose }: PacketXRayDrawerProps) {
               </button>
             ))}
             {packetEvents.length === 0 && (
-              <p className="text-[11px] text-zinc-500">No packet samples yet — run the simulation.</p>
+              <p className="text-[11px] text-zinc-500">No synthetic packet samples yet — run the simulation.</p>
             )}
           </div>
         </div>

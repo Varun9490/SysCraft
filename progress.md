@@ -109,9 +109,17 @@
 - [x] Replay arrow-key visual transitions, lazy-load the legacy lesson registry, and keep Story/Engineer content on demand.
 - [x] Added runtime, content, canvas, and master audit reports plus dedicated Playwright suites.
 
+## Editorial redesign (Impeccable pass)
+- [x] Added the three-voice type system: Fraunces display, Outfit interface, IBM Plex Mono data.
+- [x] Halved the global radius scale and documented the language in `docs/design-language.md`.
+- [x] Rebuilt the landing masthead, teaching loop, track ledger, secondary entrances, lesson anatomy, and closing spread around rules, index numerals, and editorial asymmetry.
+- [x] Restyled the site masthead, footer colophon, 404, paths index, labs index, wiki index, and shared card/badge primitives.
+- [x] Added the grain overlay, plate primitive, kicker, leader rules, and the sharpened light/dark token surfaces.
+- [x] Verified zero horizontal overflow at 390px and 1440px on `/`, `/paths`, `/labs`, `/wiki`, `/canvas`; mobile menu opens and Escape closes it; light theme intact.
+
 ## Verification
 - [x] `npx tsc --noEmit`
-- [x] `npm test` — 371 tests passing
+- [x] `npm test` — 946 tests passing
 - [x] `npm run wasm:test`
 - [x] `npm run lint` — 0 errors, 0 warnings
 - [x] `npm run build` — 513 static pages generated

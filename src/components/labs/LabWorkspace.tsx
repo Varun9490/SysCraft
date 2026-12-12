@@ -1,7 +1,7 @@
 'use client';
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/icons";
 import { Markdown } from "@/components/Markdown";
 import { SysCraftCanvas } from "@/components/canvas/SysCraftCanvas";
-import { gradeRules } from "@/components/games/GuidedLabRunner";
+import { gradeRules, useLabChaos } from "@/components/games/GuidedLabRunner";
 import { ResourcesPanel } from "@/components/shell/ResourcesPanel";
 import { SoundBridge } from "@/components/shell/SoundBridge";
 import { DifficultyBadge } from "@/components/ui/Badge";
@@ -29,8 +29,21 @@ import { getCompanyBrand } from "@/data/companyBrands";
 import { GUIDED_LABS } from "@/data/guidedLabs";
 import { formatRps, labCleanTitle } from "@/data/labMeta";
 import { isSoundEnabled, playToggle, setSoundEnabled } from "@/engine/soundEngine";
+import {
+  curveballForPass,
+  evaluateCurveball,
+  type ObjectiveMetrics,
+} from "@/engine/labCurveballs";
+import {
+  REFERENCE_LABELS,
+  REFERENCE_OBJECTIVES,
+  computeReferenceDiff,
+  measureTopology,
+  type ReferenceObjective,
+} from "@/engine/referenceTopologyDiff";
 import { flushPendingCanvasWrite, readPersistedCanvas, setCanvasScope } from "@/store/canvasPersistence";
 import { useCanvasStore } from "@/store/useCanvasStore";
+import { useHydratedLearning } from "@/store/useLearningStore";
 import { useLearningStore } from "@/store/useLearningStore";
 import { simSnapshotRef, useSimStore } from "@/store/useSimStore";
 
@@ -133,16 +146,61 @@ export function LabWorkspace({ labId }: { labId: string }) {
   // effect, and would otherwise queue an empty write against the main scope.
   const [canvasReady, setCanvasReady] = useState(false);
 
+  const hydrated = useHydratedLearning();
   const labProgress = useLearningStore((s) => (lab ? s.labProgress[lab.id] : undefined));
   const completeLabStage = useLearningStore((s) => s.completeLabStage);
 
   const stageIndex = Math.min(labProgress?.currentStage ?? 0, (lab?.stages.length ?? 1) - 1);
   const stage = lab?.stages[stageIndex];
+  const { inject: injectChaos, stop: stopChaos } = useLabChaos(lab ?? undefined, stage);
 
   const grading = useMemo(() => {
     void nonce; // Re-grade trigger after canvas edits.
-    return gradeRules(stage?.gradingRules ?? []);
-  }, [stage, nonce]);
+    return gradeRules(stage?.gradingRules ?? [], { lab: lab ?? undefined, stageKind: stage?.kind });
+  }, [stage, nonce, lab]);
+
+  const measureCurrent = useCallback((): ObjectiveMetrics => {
+    const topology = useCanvasStore.getState().toGraphTopology();
+    const history = useSimStore.getState().history;
+    const snapshot = simSnapshotRef.current;
+    const samples = history.length > 0
+      ? [...history, ...(snapshot ? [snapshot] : [])]
+      : undefined;
+    return measureTopology(topology, samples ? { samples } : undefined);
+  }, []);
+
+  const completedCount = labProgress?.completedStages.length ?? 0;
+  const passed = Boolean(lab && completedCount === lab.stages.length);
+  const [curveballPass, setCurveballPass] = useState(0);
+  const [curveballObjective, setCurveballObjective] = useState<ReferenceObjective>("lowest_cost");
+  const curveball = useMemo(
+    () => (passed && lab ? curveballForPass(lab, Math.max(1, curveballPass)) : null),
+    [passed, lab, curveballPass],
+  );
+  const curveballBaseline = useMemo(() => {
+    void curveballPass; // re-baseline when the learner accepts a new curveball
+    return curveball ? measureCurrent() : null;
+  }, [curveball, curveballPass, measureCurrent]);
+  const curveballCandidate = useMemo(() => {
+    void nonce; // re-measure after canvas edits / re-run checks
+    return curveball ? measureCurrent() : null;
+  }, [curveball, nonce, measureCurrent]);
+  const curveballVerdict = useMemo(
+    () =>
+      curveball && curveballBaseline && curveballCandidate && lab
+        ? evaluateCurveball(curveball, curveballBaseline, curveballCandidate, {
+            minLoadFraction: lab.gradingPolicy.minLoadFraction,
+            maxErrorRate: 0.05,
+          })
+        : null,
+    [curveball, curveballBaseline, curveballCandidate, lab],
+  );
+  const referenceDiff = useMemo(() => {
+    void nonce; // recompute the diff after canvas edits
+    return passed
+      ? computeReferenceDiff(useCanvasStore.getState().toGraphTopology(), curveballObjective)
+      : null;
+  }, [passed, curveballObjective, nonce]);
 
   useEffect(() => {
     // Each lab owns a separate autosave scope. It starts empty on first open
@@ -193,7 +251,6 @@ export function LabWorkspace({ labId }: { labId: string }) {
   const completedStages = labProgress?.completedStages ?? [];
   const done = completedStages.includes(stage.id);
   const allPassed = grading.verdicts.every((v) => v.passed);
-  const completedCount = completedStages.length;
   const progressPct = Math.round((completedCount / lab.stages.length) * 100);
 
   const complete = () => {
@@ -363,6 +420,38 @@ export function LabWorkspace({ labId }: { labId: string }) {
 
                       <Markdown source={stage.instructionsMarkdown} />
 
+                      {!hydrated && (
+                        <p className="rounded-lg border border-zinc-800/80 bg-zinc-900/45 px-3 py-2 text-[12px] text-zinc-400">
+                          Restoring saved progress before grading this stage…
+                        </p>
+                      )}
+
+                      {stage.kind === "chaos" && (
+                        <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3">
+                          <p className="text-[12px] font-semibold text-amber-200">
+                            Chaos profile: multiplier ×{lab.chaosMultiplier} for {lab.chaosDurationSeconds} seconds —
+                            exactly this lab’s configured values. Prove a breach, mitigate, then show a recovered
+                            sample at target load; a calm steady state alone will not pass.
+                          </p>
+                          <div className="mt-2 flex gap-2">
+                            <button
+                              type="button"
+                              onClick={injectChaos}
+                              className="rounded-md border border-amber-300/50 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-400/15"
+                            >
+                              Inject configured chaos
+                            </button>
+                            <button
+                              type="button"
+                              onClick={stopChaos}
+                              className="rounded-md border border-zinc-600 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
+                            >
+                              Stop chaos
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       {stage.hints.length > 0 && (
                         <details className="rounded-xl border border-zinc-800/80 bg-zinc-900/45 px-3 py-2.5">
                           <summary className="flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-zinc-300">
@@ -437,6 +526,52 @@ export function LabWorkspace({ labId }: { labId: string }) {
                           <Markdown source={lab.solutionMarkdown} />
                         </div>
                       </details>
+
+                      {passed && curveball && (
+                        <section className="space-y-2 rounded-xl border border-brass/30 bg-brass/[0.06] p-3">
+                          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-brass">
+                            Post-pass curveball
+                          </p>
+                          <p className="text-[13px] font-semibold text-zinc-100">{curveball.title}</p>
+                          <Markdown source={curveball.instructionMarkdown} />
+                          {curveballVerdict && (
+                            <p className={`rounded-lg px-2.5 py-1.5 text-[12px] ${curveballVerdict.passed ? "bg-emerald-500/10 text-emerald-200" : "bg-amber-500/10 text-amber-200"}`}>
+                              {curveballVerdict.detail}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-1">
+                            {REFERENCE_OBJECTIVES.map((objective) => (
+                              <button
+                                key={objective}
+                                type="button"
+                                onClick={() => setCurveballObjective(objective)}
+                                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                  objective === curveballObjective
+                                    ? "border-brass bg-brass text-zinc-950"
+                                    : "border-zinc-700 text-zinc-300 hover:border-brass/50"
+                                }`}
+                              >
+                                {REFERENCE_LABELS[objective]}
+                              </button>
+                            ))}
+                          </div>
+                          {referenceDiff && (
+                            <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-2.5">
+                              <Markdown source={referenceDiff.summaryMarkdown} />
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCurveballPass((value) => value + 1);
+                              setNonce((value) => value + 1);
+                            }}
+                            className="rounded-md border border-brass/50 px-2.5 py-1 text-[11px] font-semibold text-brass hover:bg-brass/10"
+                          >
+                            Raise the bar with the next curveball
+                          </button>
+                        </section>
+                      )}
                     </div>
                   </div>
                 )}

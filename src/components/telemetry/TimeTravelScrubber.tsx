@@ -102,8 +102,10 @@ export function TimeTravelScrubber() {
           <span className={live ? "" : "text-amber-300"}>
             {live ? "live" : "replay"} · t{snap.tick}
           </span>
-          <span title="Entry requests per second (path-aware)">
-            {snap.requestRps >= 1000 ? `${(snap.requestRps / 1000).toFixed(1)}k` : snap.requestRps.toFixed(0)} req/s
+          <span title="External demand admitted by entry tiers, before downstream outcomes">
+            {(snap.entryAcceptedRps ?? snap.requestRps) >= 1000
+              ? `${((snap.entryAcceptedRps ?? snap.requestRps) / 1000).toFixed(1)}k`
+              : (snap.entryAcceptedRps ?? snap.requestRps).toFixed(0)} accepted req/s
           </span>
           <span title="Worst-node p99, not an end-to-end request percentile">
             worst p99 {snap.worstNodeP99Ms >= 1000 ? `${(snap.worstNodeP99Ms / 1000).toFixed(2)}s` : `${snap.worstNodeP99Ms.toFixed(0)}ms`}
@@ -111,7 +113,7 @@ export function TimeTravelScrubber() {
           <span title="Arrival-weighted aggregate node error ratio">
             node err {(snap.nodeErrorRatio * 100).toFixed(2)}%
           </span>
-          <span title="End-to-end request error rate derived from terminal demand">
+          <span title="Unique entry/path failure rate: demand minus terminal and cache-hit service">
             req err {(snap.requestErrorRate * 100).toFixed(2)}%
           </span>
           <span className="hidden truncate md:inline" title={`${frame?.sessionId ?? ""} · ${frame?.topologyRevision ?? ""} · ${frames.length}/${HISTORY_RING_CAPACITY} frames`}>

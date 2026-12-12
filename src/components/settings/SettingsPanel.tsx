@@ -29,6 +29,7 @@ import {
   OPENCODE_BRIDGE_URL,
   saveByokConfig,
   setOpenCodeBridgeEnabled,
+  validateByokConfig,
   type ByokConfig,
 } from '@/engine/aiClient';
 import {
@@ -71,7 +72,8 @@ function describeWipe(report: DeleteAllReport): string {
     report.secretsDeleted.length +
     report.sessionStorageDeleted.length;
   const caches = report.aiCaches?.deleted.length ?? 0;
-  const summary = `Deleted ${report.databaseTablesCleared} database tables, ${removed} stored keys, ${report.legacyDatabases?.deleted.length ?? 0} legacy databases${
+  const databases = report.databases?.deleted.length ?? 0;
+  const summary = `Cleared ${report.databaseTablesCleared} database tables, deleted ${removed} stored keys and ${databases} owned databases${
     report.aiCaches ? `, and ${caches} AI model caches` : ''
   }.`;
   return report.ok
@@ -85,6 +87,69 @@ const PROVIDER_META: Array<{ id: Provider; label: string; modelPlaceholder: stri
   { id: 'anthropic', label: 'Anthropic', modelPlaceholder: 'claude-3-5-haiku-latest' },
 ];
 
+const BYOK_CLEAR_FAILED = 'Key could not be cleared — browser storage is unavailable. Nothing was changed.';
+const BYOK_STORAGE_FAILED = 'Key not saved — browser storage is unavailable. Nothing was stored.';
+
+export interface ByokFormInput {
+  provider: Provider;
+  apiKey: string;
+  model: string;
+}
+
+export interface ByokFormState {
+  apiKey: string;
+  model: string;
+  /** True only when the storage helper confirmed that the write happened. */
+  saved: boolean;
+  /** Human-readable reason shown in an alert when persistence was rejected. */
+  error: string | null;
+}
+
+/**
+ * Apply a save (or clear) action to the BYOK form. The only credential sink is
+ * `persist` — normally `saveByokConfig`, which writes to localStorage and
+ * returns false without writing when validation rejects the config. This
+ * function translates that boolean into the exact form state the panel shows:
+ * a rejected key stays in the input so it can be corrected, and "Saved" is
+ * never shown unless the helper reported success.
+ *
+ * Kept at module scope (with an injectable storage helper) so the rejection
+ * contract can be unit-tested in Node without a DOM.
+ */
+export function applyByokSave(
+  form: ByokFormInput,
+  persist: (config: ByokConfig | null) => boolean = saveByokConfig,
+): ByokFormState {
+  const key = form.apiKey.trim();
+
+  // Empty key means clear: persist(null), empty the form, report success only
+  // if the removal was confirmed.
+  if (key.length === 0) {
+    if (!persist(null)) {
+      return { apiKey: form.apiKey, model: form.model, saved: false, error: BYOK_CLEAR_FAILED };
+    }
+    return { apiKey: '', model: '', saved: true, error: null };
+  }
+
+  const config: ByokConfig = {
+    provider: form.provider,
+    apiKey: key,
+    ...(form.model.trim() ? { model: form.model.trim() } : {}),
+  };
+
+  if (persist(config)) {
+    return { apiKey: key, model: form.model, saved: true, error: null };
+  }
+
+  // The helper refuses to write invalid configs. Recover the *specific*
+  // validator reasons for the user instead of showing a generic failure.
+  const checked = validateByokConfig(config);
+  const error = checked.ok
+    ? BYOK_STORAGE_FAILED
+    : `Key not saved — ${checked.reasons.join(' ')} Nothing was stored; correct the key and try again.`;
+  return { apiKey: form.apiKey, model: form.model, saved: false, error };
+}
+
 export function SettingsPanel() {
   const router = useRouter();
   const setOutlineMode = useCanvasStore((s) => s.setOutlineMode);
@@ -94,6 +159,7 @@ export function SettingsPanel() {
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('');
   const [byokSaved, setByokSaved] = useState(false);
+  const [byokError, setByokError] = useState<string | null>(null);
   const [opencodeEnabled, setOpencodeEnabled] = useState(false);
   const [bridgeStatus, setBridgeStatus] = useState<'unknown' | 'ready' | 'not running'>('unknown');
   const [bridgeChecking, setBridgeChecking] = useState(false);
@@ -146,21 +212,20 @@ export function SettingsPanel() {
   }, []);
 
   const saveByok = useCallback(() => {
-    const key = apiKey.trim();
-    if (key.length === 0) {
-      saveByokConfig(null);
-    } else {
-      saveByokConfig({ provider, apiKey: key, model: model.trim() || undefined });
-    }
-    setByokSaved(true);
+    const next = applyByokSave({ provider, apiKey, model });
+    setApiKey(next.apiKey);
+    setModel(next.model);
+    setByokSaved(next.saved);
+    setByokError(next.error);
   }, [apiKey, model, provider]);
 
   const clearByok = useCallback(() => {
-    saveByokConfig(null);
-    setApiKey('');
-    setModel('');
-    setByokSaved(true);
-  }, []);
+    const next = applyByokSave({ provider, apiKey: '', model: '' });
+    setApiKey(next.apiKey);
+    setModel(next.model);
+    setByokSaved(next.saved);
+    setByokError(next.error);
+  }, [provider]);
 
   const loadLocalModel = useCallback(async () => {
     setLlmState('loading');
@@ -390,13 +455,21 @@ export function SettingsPanel() {
                 onChange={(e) => {
                   setApiKey(e.target.value);
                   setByokSaved(false);
+                  setByokError(null);
                 }}
+                aria-invalid={byokError !== null}
+                aria-describedby={byokError ? 'byok-error' : undefined}
                 placeholder="Stored only in this browser's localStorage"
                 autoComplete="off"
                 className="mt-1 w-full rounded-lg border border-line-strong bg-app px-3 py-2 font-mono text-sm text-content placeholder:text-content-secondary focus:border-brass focus:outline-none"
               />
             </label>
           </div>
+          {byokError && (
+            <p id="byok-error" role="alert" aria-live="assertive" className="mt-2 text-[12px] leading-relaxed text-danger">
+              {byokError}
+            </p>
+          )}
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <button
               type="button"

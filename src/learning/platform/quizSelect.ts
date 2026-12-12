@@ -4,6 +4,13 @@ import {
   reviewCard,
   type FsrsCardMemory,
 } from "@/engine/fsrsScheduler";
+import {
+  createSm2Card,
+  isSm2Due,
+  ratingToSm2Grade,
+  reviewSm2,
+  type Sm2Card,
+} from "@/engine/sm2Scheduler";
 import type {
   LearnerStateV1,
   MasteryRecord,
@@ -201,7 +208,11 @@ export function selectRecallQuestions(
       : 0;
     const incorrect = stats?.incorrect ?? 0;
     const hasScheduledReview = mastery?.fsrs !== undefined || Boolean(mastery?.lastReviewedAt);
-    const isDue = hasScheduledReview && dueCardIndexes.has(cardIndex);
+    // A resurfaced SM-2 card (missed concept) is due on its own schedule and
+    // keeps the same top priority band as a due FSRS card. New topics with no
+    // scheduled review are still not "due" merely because a card starts now.
+    const sm2Due = mastery?.sm2 !== undefined && isSm2Due(mastery.sm2, nowTime);
+    const isDue = (hasScheduledReview && dueCardIndexes.has(cardIndex)) || sm2Due;
     const missed = stats?.latestCorrect === false;
 
     let band: number = RECALL_PRIORITY.remainder;
@@ -241,8 +252,17 @@ export function rateRecall(
     lastReviewedAt: null,
     fsrsCardId: question.topicId,
   };
-  const card = previous.fsrs ?? createNewCard(previous.fsrsCardId || question.topicId, now);
+  const cardId = previous.fsrsCardId || question.topicId;
+  const card = previous.fsrs ?? createNewCard(cardId, now);
   const reviewed = reviewCard(card, correct ? 3 : 1, now).card;
+  // Missed concepts are resurfaced locally by SM-2: a wrong answer gets the
+  // "again" grade (lapse, due tomorrow) while a correct one graduates the
+  // card through 1 → 6 → interval*ease. The legacy FSRS card is untouched.
+  const sm2 = reviewSm2(
+    previous.sm2 ?? createSm2Card(cardId, nowMs),
+    ratingToSm2Grade(correct ? 3 : 1),
+    nowMs,
+  );
   const entry: QuizHistoryEntry = {
     questionId: question.id,
     topicId: question.topicId,
@@ -261,8 +281,9 @@ export function rateRecall(
         correct: previous.correct + (correct ? 1 : 0),
         incorrect: previous.incorrect + (correct ? 0 : 1),
         lastReviewedAt: reviewedAt,
-        fsrsCardId: previous.fsrsCardId || question.topicId,
+        fsrsCardId: cardId,
         fsrs: reviewed,
+        sm2,
       },
     },
     quizHistory: [...state.quizHistory, entry].slice(-QUIZ_HISTORY_CAP),
@@ -271,4 +292,30 @@ export function rateRecall(
     resume: state.resume,
     prefs: state.prefs,
   };
+}
+
+/**
+ * Due SM-2 cards from the localStorage learner snapshot. Used by the quiz and
+ * linkage tests to show that a missed concept resurfaces on its own schedule.
+ */
+export function dueSm2FromMastery(
+  mastery: LearnerStateV1["mastery"],
+  nowMs: number,
+  limit = Number.POSITIVE_INFINITY,
+): Sm2Card[] {
+  const cards: Sm2Card[] = [];
+  for (const record of Object.values(mastery ?? {})) {
+    if (record.sm2 && isSm2Due(record.sm2, nowMs)) cards.push(record.sm2);
+  }
+  return cards
+    .sort((a, b) => a.dueAt - b.dueAt || a.cardId.localeCompare(b.cardId))
+    .slice(0, Math.max(0, Math.floor(limit)));
+}
+
+export function dueSm2FromLearnerState(
+  state: LearnerStateV1,
+  nowMs: number,
+  limit = Number.POSITIVE_INFINITY,
+): Sm2Card[] {
+  return dueSm2FromMastery(state.mastery, nowMs, limit);
 }

@@ -35,7 +35,7 @@ export function DifficultyBadge({ difficulty }: { difficulty: LabDifficulty }) {
   const { Icon } = meta;
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${meta.className}`}
+      className={`inline-flex items-center gap-1.5 border border-l-2 px-2 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.14em] ${meta.className}`}
     >
       <Icon size={11} />
       {meta.label}
@@ -45,7 +45,7 @@ export function DifficultyBadge({ difficulty }: { difficulty: LabDifficulty }) {
 
 export function CompanyBadge({ name, color }: { name: string; color: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/80 px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+    <span className="inline-flex items-center gap-1.5 border border-line/80 bg-app/60 px-2 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-content-secondary">
       <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} />
       {name}
     </span>
@@ -54,9 +54,11 @@ export function CompanyBadge({ name, color }: { name: string; color: string }) {
 
 export function StatPill({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex flex-col items-center rounded-xl border border-zinc-800/80 bg-zinc-900/50 px-4 py-2.5">
-      <span className="text-sm font-semibold tabular-nums text-zinc-100">{value}</span>
-      <span className="mt-0.5 text-[10px] uppercase tracking-[0.14em] text-zinc-500">{label}</span>
+    <div className="flex flex-col items-center border border-line/80 bg-app/40 px-4 py-2.5">
+      <span className="font-mono text-sm font-medium tabular-nums text-content">{value}</span>
+      <span className="mt-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-content-tertiary">
+        {label}
+      </span>
     </div>
   );
 }

@@ -7,13 +7,14 @@ import type {
   SimSpeed,
   SimTickSnapshot,
   TraceWaterfall,
+  PacketEvent,
 } from "@/types/simulation";
 import {
   createInitialEngineState,
   stepSimulationTick,
   type SimulationEngineState,
 } from "@/engine/simulationCore";
-import { generateTraceWaterfall } from "@/engine/traceGenerator";
+import { sampleFrameTelemetry } from "@/engine/simulationHistory";
 import { warmSimKernel } from "@/engine/wasm/simKernel";
 
 /**
@@ -33,7 +34,8 @@ import { warmSimKernel } from "@/engine/wasm/simKernel";
  *
  * Outbound:
  *   { type: "ready" }
- *   { type: "snapshot", snapshot, trace, engineState }
+ *   { type: "snapshot", snapshot, trace, packets, engineState,
+ *     epoch, topologyRevision, sessionId, chaos, scaleFactor, requestId? }
  *
  * `engineState` travels with every snapshot so the DVR ring can store exact
  * replay state. If `new Worker(...)` construction throws (restricted iframe),
@@ -44,12 +46,21 @@ import { warmSimKernel } from "@/engine/wasm/simKernel";
 export const WORKER_TICK_MS = 50;
 export const TRACE_EVERY_TICKS = 20;
 
-export interface SimulationWorkerStart {
+export interface SimulationWorkerIdentity {
+  /** Monotonic transport/session epoch; stale worker messages are rejected. */
+  epoch?: number;
+  topologyRevision?: string;
+  requestId?: string;
+}
+
+export interface SimulationWorkerStart extends SimulationWorkerIdentity {
   type: "start";
   topology?: GraphTopology;
   chaos?: ChaosState;
   resources?: ResourceMetadataEnvelope;
   scaleFactor?: number;
+  /** Session salt for deterministic traces/packets; same pipeline as fallback. */
+  sessionId?: string;
 }
 
 export interface SimulationWorkerPause {
@@ -60,7 +71,7 @@ export interface SimulationWorkerStop {
   type: "stop";
 }
 
-export interface SimulationWorkerStep {
+export interface SimulationWorkerStep extends SimulationWorkerIdentity {
   type: "step" | "tick-once";
 }
 
@@ -69,7 +80,7 @@ export interface SimulationWorkerSpeed {
   speed: SimSpeed;
 }
 
-export interface SimulationWorkerTopology {
+export interface SimulationWorkerTopology extends SimulationWorkerIdentity {
   type: "topology";
   topology: GraphTopology;
   resources?: ResourceMetadataEnvelope;
@@ -86,7 +97,7 @@ export interface SimulationWorkerReset {
 }
 
 /** Restore exact DVR engine state before resuming from a seek. */
-export interface SimulationWorkerRestore {
+export interface SimulationWorkerRestore extends SimulationWorkerIdentity {
   type: "restore";
   engineState: EngineStateFrame;
 }
@@ -102,10 +113,14 @@ export type SimulationWorkerRequest =
   | SimulationWorkerReset
   | SimulationWorkerRestore;
 
-export interface SimulationWorkerSnapshot {
+export interface SimulationWorkerSnapshot extends SimulationWorkerIdentity {
   type: "snapshot";
   snapshot: SimTickSnapshot;
   trace: TraceWaterfall | null;
+  packets: PacketEvent[];
+  chaos: ChaosState;
+  sessionId: string;
+  scaleFactor: number;
   engineState?: SimulationEngineState;
 }
 
@@ -136,27 +151,44 @@ let chaos: ChaosState = {
   startedAtTick: 0,
 };
 let resources: ResourceMetadataEnvelope | undefined;
+let sessionId = "default";
+let epoch = 0;
+let topologyRevision = "topo-0";
 let scaleFactor = 1;
 let speed: SimSpeed = 1;
 let engineState: SimulationEngineState = createInitialEngineState();
 let timer: ReturnType<typeof setInterval> | null = null;
 let lastSnapshot: SimTickSnapshot | null = null;
 
-function postSnapshot(attachTrace: boolean): void {
+function postSnapshot(attachTrace: boolean, requestId?: string): void {
   if (!lastSnapshot) return;
+  const sampled = attachTrace
+    ? sampleFrameTelemetry(lastSnapshot, topology, {
+        sessionId,
+        chaos,
+        circuits: engineState.edgeCircuits,
+      })
+    : null;
   scope.postMessage({
     type: "snapshot",
+    epoch,
+    topologyRevision,
+    ...(requestId ? { requestId } : {}),
     snapshot: lastSnapshot,
-    trace: attachTrace ? generateTraceWaterfall(lastSnapshot, topology) : null,
+    trace: sampled?.trace ?? null,
+    packets: sampled?.packets ?? [],
+    chaos: { ...chaos, targetNodeIds: [...chaos.targetNodeIds] },
+    sessionId,
+    scaleFactor,
     engineState,
   });
 }
 
-function doTick(): void {
+function doTick(requestId?: string): void {
   const result = stepSimulationTick(topology, chaos, engineState, { scaleFactor, resourceMetadata: resources });
   engineState = result.nextState;
   lastSnapshot = result.snapshot;
-  postSnapshot(result.snapshot.tick % TRACE_EVERY_TICKS === 0);
+  postSnapshot(result.snapshot.tick % TRACE_EVERY_TICKS === 0 || Boolean(requestId), requestId);
 }
 
 /** Start/resume: deliberately does NOT touch engineState. */
@@ -179,6 +211,19 @@ function stopLoop(): void {
   engineState = createInitialEngineState();
   lastSnapshot = null;
   resources = undefined;
+  sessionId = "default";
+  epoch = 0;
+  topologyRevision = "topo-0";
+  topology = { nodes: [], edges: [] };
+  chaos = {
+    active: false,
+    kind: "none",
+    capacityPenalty: 0,
+    latencyPenaltyMs: 0,
+    targetNodeIds: [],
+    targetRegion: null,
+    startedAtTick: 0,
+  };
   scaleFactor = 1;
   speed = 1;
 }
@@ -191,13 +236,21 @@ function applyTopology(next: GraphTopology, meta?: ResourceMetadataEnvelope, nex
   }
 }
 
+function matchesIdentity(message: SimulationWorkerIdentity): boolean {
+  return (typeof message.epoch !== "number" || message.epoch === epoch) &&
+    (!message.topologyRevision || message.topologyRevision === topologyRevision);
+}
+
 scope.onmessage = (event: MessageEvent<SimulationWorkerRequest>): void => {
   const message = event.data;
   switch (message.type) {
     case "start":
+      if (typeof message.epoch === "number") epoch = message.epoch;
+      if (message.topologyRevision) topologyRevision = message.topologyRevision;
       if (message.topology) applyTopology(message.topology, message.resources, message.scaleFactor);
       else if (message.resources) resources = message.resources;
       if (message.chaos) chaos = message.chaos;
+      if (message.sessionId) sessionId = message.sessionId;
       startLoop();
       break;
     case "pause":
@@ -208,7 +261,7 @@ scope.onmessage = (event: MessageEvent<SimulationWorkerRequest>): void => {
       break;
     case "step":
     case "tick-once":
-      doTick();
+      if (matchesIdentity(message)) doTick(message.requestId);
       break;
     case "speed":
       speed = message.speed === 0.25 || message.speed === 2 ? message.speed : 1;
@@ -218,6 +271,12 @@ scope.onmessage = (event: MessageEvent<SimulationWorkerRequest>): void => {
       }
       break;
     case "topology":
+      if (typeof message.epoch === "number") epoch = message.epoch;
+      if (message.topologyRevision && message.topologyRevision !== topologyRevision) {
+        engineState = createInitialEngineState();
+        lastSnapshot = null;
+      }
+      if (message.topologyRevision) topologyRevision = message.topologyRevision;
       applyTopology(message.topology, message.resources, message.scaleFactor);
       break;
     case "chaos":
@@ -228,6 +287,8 @@ scope.onmessage = (event: MessageEvent<SimulationWorkerRequest>): void => {
       lastSnapshot = null;
       break;
     case "restore":
+      if (!matchesIdentity(message)) break;
+      pauseLoop();
       engineState = {
         tick: message.engineState.tick,
         elapsedSeconds: message.engineState.elapsedSeconds,

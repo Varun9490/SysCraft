@@ -425,7 +425,7 @@ describe("simulation worker fallback and lifecycle", () => {
     vi.unstubAllGlobals();
   });
 
-  it("resets on failover, terminates the failed owner, and rejects stale callbacks", () => {
+  it("migrates live state on failover, terminates the failed owner, and rejects stale callbacks", () => {
     useSimStore.getState().startSimulation(() => topology);
     const instance = WorkerDouble.instances[0];
     expect(instance).toBeDefined();
@@ -451,14 +451,15 @@ describe("simulation worker fallback and lifecycle", () => {
     expect(instance.onmessageerror).toBeNull();
     expect(useSimStore.getState().useWorker).toBe(false);
     expect(useSimStore.getState().workerError).toContain("fallback");
-    expect(simSnapshotRef.current).toBeNull();
+    // Failover migrates the retained live head instead of rewinding to tick 0.
+    expect(simSnapshotRef.current?.tick).toBe(42);
 
     vi.advanceTimersByTime(FALLBACK_TICK_MS);
-    expect(simSnapshotRef.current?.tick).toBe(1);
+    expect(simSnapshotRef.current?.tick).toBe(43);
 
     const stale = { ...sample, tick: 999 };
     staleSnapshot?.({ data: { type: "snapshot", snapshot: stale, trace: null } } as MessageEvent);
-    expect(simSnapshotRef.current?.tick).toBe(1);
+    expect(simSnapshotRef.current?.tick).toBe(43);
   });
 
   it("detaches on stop and cannot restart a fallback from a stale worker error", () => {
@@ -493,7 +494,7 @@ describe("simulation worker fallback and lifecycle", () => {
     expect(useSimStore.getState().latestTrace?.sampledAtTick).toBe(20);
   });
 
-  it("keeps a 60-second DVR at the documented 10Hz sample cadence", () => {
+  it("keeps a 60-second DVR at the documented 10Hz sample cadence until destructive stop", () => {
     vi.stubGlobal("Worker", class {
       constructor() {
         throw new Error("restricted iframe");
@@ -510,6 +511,8 @@ describe("simulation worker fallback and lifecycle", () => {
 
     useSimStore.getState().stopSimulation();
     vi.advanceTimersByTime(1000);
-    expect(useSimStore.getState().history).toHaveLength(HISTORY_CAP);
+    // SIM-01: a destructive stop clears the DVR, unlike a state-retaining pause.
+    expect(useSimStore.getState().history).toHaveLength(0);
+    expect(useSimStore.getState().frames).toHaveLength(0);
   });
 });

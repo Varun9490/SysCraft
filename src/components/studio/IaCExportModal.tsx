@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { ClipboardCopy, Download, FileCode2, X } from "@/components/ui/icons";
 import { compileAll, estimateMonthlyCost, type IacFormat } from "@/engine/iacCompiler";
 import { buildDesignDoc } from "@/engine/designDoc";
@@ -39,29 +39,29 @@ export function IaCExportModal({ open, onClose }: IaCExportModalProps) {
   const [dslErrors, setDslErrors] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
   const boeResult = useWorkbenchStore((s) => s.boeResult);
+  const highLevelNotes = useWorkbenchStore((s) => s.highLevelNotes);
+  // Subscribe only while open: the modal is always mounted, so returning null
+  // when closed keeps canvas drags from re-rendering it at 60fps. The values
+  // are not read here on purpose — they invalidate the exports computed below.
+  useCanvasStore((s) => (open ? s.nodes : null));
+  useCanvasStore((s) => (open ? s.edges : null));
 
-  const topology = useMemo(() => {
-    if (!open) return null;
-    return useCanvasStore.getState().toGraphTopology();
-  }, [open ]);
-
-  const compiled = useMemo(() => {
-    if (!topology) return null;
-    return compileAll(topology, {
-      title: useWorkbenchStore.getState().highLevelNotes.split("\n")[0]?.replace(/^#+\s*/, "") || "Untitled system",
-      targetRps: boeResult ? Math.round(boeResult.readQpsPeak + boeResult.writeQpsPeak) : undefined,
-    });
-  }, [topology, boeResult]);
-
-  const designDocText = useMemo(() => {
-    if (!topology) return "";
-    return buildDesignDoc(topology, {
-      title: useWorkbenchStore.getState().highLevelNotes.split("\n")[0]?.replace(/^#+\s*/, "") || "Untitled system",
-      targetRps: boeResult ? Math.round(boeResult.readQpsPeak + boeResult.writeQpsPeak) : undefined,
-    }).markdown;
-  }, [topology, boeResult]);
-
-  const dslText = useMemo(() => {
+  // Exports are cheap relative to a user edit, and this only re-renders when
+  // the canvas topology or local tab state changes, so no memo is needed.
+  const topology = open ? useCanvasStore.getState().toGraphTopology() : null;
+  const compiled = topology
+    ? compileAll(topology, {
+        title: highLevelNotes.split("\n")[0]?.replace(/^#+\s*/, "") || "Untitled system",
+        targetRps: boeResult ? Math.round(boeResult.readQpsPeak + boeResult.writeQpsPeak) : undefined,
+      })
+    : null;
+  const designDocText = topology
+    ? buildDesignDoc(topology, {
+        title: highLevelNotes.split("\n")[0]?.replace(/^#+\s*/, "") || "Untitled system",
+        targetRps: boeResult ? Math.round(boeResult.readQpsPeak + boeResult.writeQpsPeak) : undefined,
+      }).markdown
+    : "";
+  const dslText = (() => {
     if (!topology) return "";
     if (dslDraft !== null) return dslDraft;
     const nodes: DslNode[] = topology.nodes.map((n) => ({
@@ -74,7 +74,7 @@ export function IaCExportModal({ open, onClose }: IaCExportModalProps) {
     }));
     const edges: DslEdge[] = topology.edges.map((e) => ({ source: e.source, target: e.target }));
     return serializeDsl(nodes, edges);
-  }, [topology, dslDraft]);
+  })();
 
   if (!open || !topology || !compiled) return null;
 
@@ -93,8 +93,8 @@ export function IaCExportModal({ open, onClose }: IaCExportModalProps) {
 
   const download = () => {
     try {
-      const ext = format === "terraform" ? "tf" : format === "docker" ? "yml" : format === "kubernetes" ? "yaml" : format === "mermaid" ? "mmd" : format === "excalidraw" ? "excalidraw" : "md";
-      const blob = new Blob([currentText], { type: "text/plain" });
+      const ext = format === "terraform" ? "tf" : format === "docker" ? "yml" : format === "kubernetes" ? "yaml" : format === "mermaid" ? "mmd" : format === "excalidraw" ? "excalidraw" : format === "dsl" ? "dsl" : "md";
+      const blob = new Blob([currentText], { type: format === "excalidraw" ? "application/json" : "text/plain" });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -102,7 +102,9 @@ export function IaCExportModal({ open, onClose }: IaCExportModalProps) {
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      URL.revokeObjectURL(url);
+      // Revoke on the next task: some browsers cancel an in-flight download
+      // when the blob URL disappears synchronously after the click.
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
     } catch {
       /* download unavailable */
     }
@@ -130,8 +132,16 @@ export function IaCExportModal({ open, onClose }: IaCExportModalProps) {
     setDslDraft(null);
   };
 
+  const close = () => {
+    // Reset transient editor state so reopening always starts from the canvas.
+    setDslDraft(null);
+    setDslErrors([]);
+    setCopied(false);
+    onClose();
+  };
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink/75 p-3" onClick={onClose}>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-ink/75 p-3" onClick={close}>
       <div
         className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -151,7 +161,7 @@ export function IaCExportModal({ open, onClose }: IaCExportModalProps) {
           <button onClick={download} className="flex items-center gap-1 rounded-md border border-zinc-700 px-2 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800">
             <Download size={13} /> File
           </button>
-          <button onClick={onClose} className="flex h-8 w-8 items-center justify-center rounded-md border border-zinc-700 text-zinc-400 hover:bg-zinc-800" aria-label="Close export">
+          <button onClick={close} className="flex h-8 w-8 items-center justify-center rounded-md border border-zinc-700 text-zinc-400 hover:bg-zinc-800" aria-label="Close export">
             <X size={16} />
           </button>
         </div>

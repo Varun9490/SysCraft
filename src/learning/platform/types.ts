@@ -1,4 +1,5 @@
 import type { FsrsCardMemory } from "@/engine/fsrsScheduler";
+import { SM2_MIN_EASE, type Sm2Card } from "@/engine/sm2Scheduler";
 
 export type LearningMode = "story" | "engineer" | "both";
 
@@ -142,6 +143,12 @@ export interface MasteryRecord {
   lastReviewedAt: string | null;
   fsrsCardId: string;
   fsrs?: FsrsCardMemory;
+  /**
+   * Additive SM-2 scheduling for resurfaced failures. It shares this record's
+   * localStorage persistence with the legacy FSRS card, so no second storage
+   * layer is introduced and the FSRS identity stays authoritative.
+   */
+  sm2?: Sm2Card;
 }
 
 export interface QuizHistoryEntry {
@@ -249,6 +256,21 @@ function isFsrsCardMemory(value: unknown): value is FsrsCardMemory {
   );
 }
 
+function isSm2Card(value: unknown): value is Sm2Card {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.cardId === "string" &&
+    isFiniteNumber(value.ease) && value.ease >= SM2_MIN_EASE &&
+    isNonNegativeInteger(value.repetitions) &&
+    isNonNegativeInteger(value.intervalDays) && value.intervalDays >= 1 &&
+    isNonNegativeInteger(value.lapses) &&
+    isFiniteNumber(value.dueAt) &&
+    (value.lastReviewedAt === null || isFiniteNumber(value.lastReviewedAt))
+  );
+}
+
+export { isSm2Card };
+
 function isMasteryRecord(value: unknown): value is MasteryRecord {
   if (!isRecord(value)) return false;
   return (
@@ -257,6 +279,8 @@ function isMasteryRecord(value: unknown): value is MasteryRecord {
     (value.lastReviewedAt === null || isTimestamp(value.lastReviewedAt)) &&
     typeof value.fsrsCardId === "string" &&
     (value.fsrs === undefined || isFsrsCardMemory(value.fsrs))
+    // `sm2` is additive: a malformed value is dropped by the storage sanitizer
+    // rather than invalidating the legacy FSRS progress in the same record.
   );
 }
 

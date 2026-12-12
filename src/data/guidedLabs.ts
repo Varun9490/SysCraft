@@ -17,6 +17,10 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 22000,
     sloP99Ms: 100,
     budgetUsdPerHour: 12,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       {
         id: "bitly-s1",
@@ -115,6 +119,10 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 5500,
     sloP99Ms: 200,
     budgetUsdPerHour: 8,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       {
         id: "paste-s1",
@@ -214,11 +222,16 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 1000000,
     sloP99Ms: 300,
     budgetUsdPerHour: 900,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       { id: "yt-s1", kind: "brief", title: "Scope", instructionsMarkdown: "Cover upload, transcode ladder (1080p/720p/480p), thumbnails, views counting, and recommendations off critical path.", hints: ["Separate upload from playback paths."], gradingRules: [] },
       { id: "yt-s2", kind: "boe", title: "Back-of-envelope", instructionsMarkdown: "Compute ingest GB/s, transcode CPU-hours, and CDN egress PB/day.", hints: ["500h/min x 1 GB/h ~ 8 GB/s ingest."], gradingRules: [] },
       { id: "yt-s3", kind: "topology", title: "Topology", instructionsMarkdown: "Assemble CDN edge, blob storage, Kafka ingest, Flink transcode orchestrator, worker fleet, Postgres metadata, search cluster.", hints: ["Async transcode; serve progressive ladder."], gradingRules: [{ id: "yt-g1", description: "CDN + object store + stream + workers", requiredResourceIds: ["cdn_edge", "blob_storage", "kafka_stream", "background_worker"], minNodeCount: 6, maxP99Ms: null, maxErrorRate: null, maxCostPerHourUsd: null, requiresMultiAz: true, points: 30 }] },
       { id: "yt-s4", kind: "data_model", title: "Metadata model", instructionsMarkdown: "Design videos, renditions, and sharded views counters with rollups.", hints: ["Counter shards to avoid hot rows."], gradingRules: [] },
+      { id: "yt-chaos", kind: "chaos", title: "Chaos drill: premiere surge", instructionsMarkdown: "A launch pushes playback past the CDN hit ratio and the transcode queue backs up. p99 climbs, errored segments rise, and viewers retry. Ordinary jitter is not enough: you must show a real breach and then a verified recovery on the same topology. Chaos profile: multiplier ×1 for 180 seconds - exactly the configured values for this lab. Inject the configured chaos, watch the SLO breach, apply a mitigation, then verify recovery before grading.", hints: ["Protect the playback path while the transcode backlog drains.", "Show the p99 breach, then a later recovered sample at the target load: a calm steady state alone will not pass."], gradingRules: [{ id: "yt-cg1", description: "Breach and verified recovery under injected chaos", requiredResourceIds: ["cdn_edge", "blob_storage", "kafka_stream", "background_worker"], minNodeCount: 6, maxP99Ms: 600, maxErrorRate: 0.05, maxCostPerHourUsd: 900, requiresMultiAz: false, points: 20 }] },
       { id: "yt-s5", kind: "review", title: "Review", instructionsMarkdown: "Defend ladder bitrates, cold-start catalog cost, and exactly-once view counting.", hints: ["HBV + AV1 ladder."], gradingRules: [{ id: "yt-g2", description: "SLO respected", requiredResourceIds: [], minNodeCount: 6, maxP99Ms: 400, maxErrorRate: 0.02, maxCostPerHourUsd: 900, requiresMultiAz: false, points: 20 }] },
     ],
     solutionMarkdown: "# Reference\n\nResumable upload -> S3 -> Kafka -> transcode workers -> multi-bitrate S3 + CDN. Metadata in sharded MySQL/Cassandra. Views via Kafka + Flink rollups. Start-up p99 ~250ms edge-cached.",
@@ -233,11 +246,16 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 500000,
     sloP99Ms: 150,
     budgetUsdPerHour: 600,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       { id: "wa-s1", kind: "brief", title: "Scope", instructionsMarkdown: "Define send/recv, receipts, presence staleness (30s), groups to 1024, and E2E envelope opaqueness.", hints: ["Server never sees plaintext."], gradingRules: [] },
       { id: "wa-s2", kind: "boe", title: "Back-of-envelope", instructionsMarkdown: "Compute 578k avg RPS equivalence, connection counts (50M concurrent), and media bytes.", hints: ["Connections dominate RAM: ~50 KB each."], gradingRules: [] },
       { id: "wa-s3", kind: "topology", title: "Topology", instructionsMarkdown: "Build gateway WebSocket tier, presence cache, Cassandra inbox, Kafka offline spool, blob media store.", hints: ["Connection tier separate from logic tier."], gradingRules: [{ id: "wa-g1", description: "Presence cache + wide-column + stream", requiredResourceIds: ["redis_cache", "cassandra_store", "kafka_stream"], minNodeCount: 5, maxP99Ms: null, maxErrorRate: null, maxCostPerHourUsd: null, requiresMultiAz: true, points: 30 }] },
       { id: "wa-s4", kind: "api", title: "Sync protocol", instructionsMarkdown: "Design WebSocket frames, ack/retry with dedup IDs, and fan-out for groups.", hints: ["At-least-once + client dedup."], gradingRules: [] },
+      { id: "wa-chaos", kind: "chaos", title: "Chaos drill: presence cache loss", instructionsMarkdown: "The presence cache fails over empty at peak messaging time. Delivery latency jumps as every sender looks up presence on the wide-column store, and the offline spool starts backing up. Show the breach, then prove the fan-out path recovers without duplicating messages. Chaos profile: multiplier ×1 for 180 seconds - exactly the configured values for this lab. Inject the configured chaos, watch the SLO breach, apply a mitigation, then verify recovery before grading.", hints: ["The connection tier must stay up while presence is rebuilt.", "Show the p99 breach, then a later recovered sample at the target load: a calm steady state alone will not pass."], gradingRules: [{ id: "wa-cg1", description: "Breach and verified recovery under injected chaos", requiredResourceIds: ["redis_cache", "cassandra_store", "kafka_stream"], minNodeCount: 5, maxP99Ms: 300, maxErrorRate: 0.05, maxCostPerHourUsd: 600, requiresMultiAz: false, points: 20 }] },
       { id: "wa-s5", kind: "review", title: "Review", instructionsMarkdown: "Justify E2E trade-offs for search, abuse reporting, and multi-device sync.", hints: ["Hashed abuse reports."], gradingRules: [{ id: "wa-g2", description: "SLO/budget", requiredResourceIds: [], minNodeCount: 5, maxP99Ms: 200, maxErrorRate: 0.01, maxCostPerHourUsd: 600, requiresMultiAz: false, points: 20 }] },
     ],
     solutionMarkdown: "# Reference\n\nSticky connection nodes + Redis presence + Cassandra per-user inbox + Kafka offline replay + S3 media. Fan-out-on-write for groups under 200, fan-out-on-read beyond. p99 ~90ms.",
@@ -252,11 +270,16 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 305000,
     sloP99Ms: 120,
     budgetUsdPerHour: 220,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       { id: "tw-s1", kind: "brief", title: "Scope", instructionsMarkdown: "Define tweet, follow graph, timeline ranking, and celebrity threshold (1M followers).", hints: ["Two fan-out modes."], gradingRules: [] },
       { id: "tw-s2", kind: "boe", title: "Back-of-envelope", instructionsMarkdown: "Compute fan-out amplification: 5k writes x 500 avg followers = 2.5M timeline writes/sec naive.", hints: ["Hybrid fan-out cuts 90 percent."], gradingRules: [] },
       { id: "tw-s3", kind: "topology", title: "Topology", instructionsMarkdown: "Use REST service, Redis timeline cache, Cassandra tweets, Kafka fan-out, Flink ranker.", hints: ["Push for normal, pull for celebrities."], gradingRules: [{ id: "tw-g1", description: "Cache + wide-column + stream", requiredResourceIds: ["redis_cache", "cassandra_store", "kafka_stream"], minNodeCount: 5, maxP99Ms: null, maxErrorRate: null, maxCostPerHourUsd: null, requiresMultiAz: true, points: 30 }] },
       { id: "tw-s4", kind: "data_model", title: "Data model", instructionsMarkdown: "Model tweets_by_user, timeline_by_user, and follow edges with pagination cursors.", hints: ["TimeUUID clustering."], gradingRules: [] },
+      { id: "tw-chaos", kind: "chaos", title: "Chaos drill: celebrity stampede", instructionsMarkdown: "A verified account posts during the final: ten million followers pull the same timeline and the fan-out queue stalls. The cache hit ratio collapses and p99 spikes. Demonstrate the breach, cap the stampede, and show the recovered timeline stream still at target load. Chaos profile: multiplier ×1 for 180 seconds - exactly the configured values for this lab. Inject the configured chaos, watch the SLO breach, apply a mitigation, then verify recovery before grading.", hints: ["Celebrity pull-merge must not saturate the shared timeline cache.", "Show the p99 breach, then a later recovered sample at the target load: a calm steady state alone will not pass."], gradingRules: [{ id: "tw-cg1", description: "Breach and verified recovery under injected chaos", requiredResourceIds: ["redis_cache", "cassandra_store", "kafka_stream"], minNodeCount: 5, maxP99Ms: 240, maxErrorRate: 0.05, maxCostPerHourUsd: 220, requiresMultiAz: false, points: 20 }] },
       { id: "tw-s5", kind: "review", title: "Review", instructionsMarkdown: "Defend hybrid fan-out and cache stampede guards during the World Cup final.", hints: ["Celebrity pull + single-flight."], gradingRules: [{ id: "tw-g2", description: "SLO/budget", requiredResourceIds: [], minNodeCount: 5, maxP99Ms: 150, maxErrorRate: 0.02, maxCostPerHourUsd: 220, requiresMultiAz: false, points: 20 }] },
     ],
     solutionMarkdown: "# Reference\n\nHybrid: push to Redis timelines for normal users, pull-merge celebrities at read. Kafka buffers fan-out. p99 ~80ms cached, cost ~$150/hr.",
@@ -271,11 +294,16 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 200000,
     sloP99Ms: 150,
     budgetUsdPerHour: 300,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       { id: "ig-s1", kind: "brief", title: "Scope", instructionsMarkdown: "Scope posts, stories TTL, reels short-video, and ranking signals.", hints: ["Stories are TTL-heavy."], gradingRules: [] },
       { id: "ig-s2", kind: "boe", title: "Back-of-envelope", instructionsMarkdown: "Estimate media GB/day and CDN egress for 500M DAU x 20 stories.", hints: ["Median photo 300 KB."], gradingRules: [] },
       { id: "ig-s3", kind: "topology", title: "Topology", instructionsMarkdown: "CDN + blob store + Redis feed cache + document store + stream processor for ranking features.", hints: ["Precompute top candidates async."], gradingRules: [{ id: "ig-g1", description: "CDN + blob + cache + doc store", requiredResourceIds: ["cdn_edge", "blob_storage", "redis_cache", "document_store"], minNodeCount: 5, maxP99Ms: null, maxErrorRate: null, maxCostPerHourUsd: null, requiresMultiAz: true, points: 30 }] },
       { id: "ig-s4", kind: "api", title: "Upload API", instructionsMarkdown: "Design resumable media upload, moderation hooks, and story expiry semantics.", hints: ["Signed upload URLs."], gradingRules: [] },
+      { id: "ig-chaos", kind: "chaos", title: "Chaos drill: story expiry pile-up", instructionsMarkdown: "A scheduled story sweep lands at peak and the document store slows while millions of stories expire in the same minute. Feed reads degrade and the ranker falls behind. Show the breach, throttle the sweeper, and verify the feed recovers inside the budget. Chaos profile: multiplier ×1 for 180 seconds - exactly the configured values for this lab. Inject the configured chaos, watch the SLO breach, apply a mitigation, then verify recovery before grading.", hints: ["The expiry sweeper must not block story reads.", "Show the p99 breach, then a later recovered sample at the target load: a calm steady state alone will not pass."], gradingRules: [{ id: "ig-cg1", description: "Breach and verified recovery under injected chaos", requiredResourceIds: ["cdn_edge", "blob_storage", "redis_cache", "document_store"], minNodeCount: 5, maxP99Ms: 300, maxErrorRate: 0.05, maxCostPerHourUsd: 300, requiresMultiAz: false, points: 20 }] },
       { id: "ig-s5", kind: "review", title: "Review", instructionsMarkdown: "Explain ranking off critical path and stories GC.", hints: ["Feature store + TTL sweepers."], gradingRules: [{ id: "ig-g2", description: "SLO/budget", requiredResourceIds: [], minNodeCount: 5, maxP99Ms: 200, maxErrorRate: 0.02, maxCostPerHourUsd: 300, requiresMultiAz: false, points: 20 }] },
     ],
     solutionMarkdown: "# Reference\n\nDirect-to-S3 uploads, async moderation workers, Redis precomputed feeds, Cassandra stories with TTL. p99 ~110ms.",
@@ -290,6 +318,10 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 50000,
     sloP99Ms: 250,
     budgetUsdPerHour: 60,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       {
         id: "bms-s1",
@@ -353,6 +385,7 @@ export const GUIDED_LABS: GuidedLab[] = [
         instructionsMarkdown:
           "Two things fail at once, because they always do.\n\n**Do it:** run the traffic-surge chaos at 50× for 3 minutes, and while it runs put the payment provider into a slow/failing dependency state (~5 s p99, 20% errors). Then re-run the checks.\n\n**What you are defending:**\n\n- **Admission:** the waiting room must absorb the spike. Without it, 50k sessions race for 200 seats and the hold handler's p99 collapses as Postgres serializes conflicting writes.\n- **Hold integrity:** no seat may appear in two confirmed tickets. If a hold handler times out mid-transaction, the client retry must be idempotent, and the partial unique index must reject the loser.\n- **Payment backlog:** confirms queue at the provider's real rate. Holds in `pending_payment` must not silently expire while their payment is still in flight — either extend the lease with a bounded grace state (`payment_pending`, not `active`) or reconcile the late webhook against a released seat and refund automatically. Pick one and defend it.\n- **Recovery:** when Redis restarts empty, the hold API must fail closed to Postgres for the affected shard (slower, correct) rather than rebuilding locks from nothing.\n\nPassing means: error rate stays under the incident guardrail, p99 degrades without collapsing, and the double-book count is **exactly zero**. Write down what your design does at second 0, 30, and 300, and name the metric you would page on first — for the reference design it is hold→confirm conversion plus orphaned `pending_payment` rows, not CPU.",
         hints: [
+          "The 50x is demand relative to baseline; the injected chaos multiplier is ×1 for 180 seconds, exactly this lab's configured profile. Show a p99 breach, then a verified recovery at target load.",
           "Second 0: gate closes, queue grows, browse stays fast. Second 30: confirm backlog is the p99. Second 300: sweeper has released abandoned holds; provider recovers and the queue drains.",
           "A timeout is not a failure — it is an unknown outcome. Every unknown must be resolved by reading durable state, never by retrying the charge.",
           "If you see double-books, look for a read-check-write path that bypassed SET NX or the partial unique index.",
@@ -389,6 +422,10 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 10000,
     sloP99Ms: 400,
     budgetUsdPerHour: 120,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       {
         id: "rp-s1",
@@ -518,11 +555,16 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 100000,
     sloP99Ms: 500,
     budgetUsdPerHour: 250,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       { id: "ub-s1", kind: "brief", title: "Scope", instructionsMarkdown: "Define location updates (4s), H3 indexing, match radius expansion, and surge zones.", hints: ["Write-heavy location stream."], gradingRules: [] },
       { id: "ub-s2", kind: "boe", title: "Back-of-envelope", instructionsMarkdown: "Compute 250k location writes/sec and H3 cell cardinality.", hints: ["1M drivers / 4s = 250k RPS."], gradingRules: [] },
       { id: "ub-s3", kind: "topology", title: "Topology", instructionsMarkdown: "Kafka location log + Flink H3 indexer + Redis geo cells + REST matcher + Postgres trips.", hints: ["Cell-sharded matching."], gradingRules: [{ id: "ub-g1", description: "Stream + cache + compute", requiredResourceIds: ["kafka_stream", "redis_cache", "rest_service"], minNodeCount: 5, maxP99Ms: null, maxErrorRate: null, maxCostPerHourUsd: null, requiresMultiAz: true, points: 30 }] },
       { id: "ub-s4", kind: "data_model", title: "Geo model", instructionsMarkdown: "Model driver_cells (H3, driver, ts) and trip intents with fencing tokens.", hints: ["TTL stale drivers in 30s."], gradingRules: [] },
+      { id: "ub-chaos", kind: "chaos", title: "Chaos drill: cell hot-shard surge", instructionsMarkdown: "A stadium empties and one geo cell receives a third of the city ride requests. Matching latency explodes as the hot cell Redis shard saturates and the location stream lags. Prove the breach, rebalance the cell, and show matching recovery at target RPS. Chaos profile: multiplier ×1 for 180 seconds - exactly the configured values for this lab. Inject the configured chaos, watch the SLO breach, apply a mitigation, then verify recovery before grading.", hints: ["Shard the hot cell rather than scaling one matcher.", "Show the p99 breach, then a later recovered sample at the target load: a calm steady state alone will not pass."], gradingRules: [{ id: "ub-cg1", description: "Breach and verified recovery under injected chaos", requiredResourceIds: ["kafka_stream", "redis_cache", "rest_service"], minNodeCount: 5, maxP99Ms: 1200, maxErrorRate: 0.05, maxCostPerHourUsd: 250, requiresMultiAz: false, points: 20 }] },
       { id: "ub-s5", kind: "review", title: "Review", instructionsMarkdown: "Explain ETA accuracy vs match latency and surge fairness.", hints: ["Batch matches every 2s per cell."], gradingRules: [{ id: "ub-g2", description: "SLO/budget", requiredResourceIds: [], minNodeCount: 5, maxP99Ms: 600, maxErrorRate: 0.02, maxCostPerHourUsd: 250, requiresMultiAz: false, points: 20 }] },
     ],
     solutionMarkdown: "# Reference\n\nH3-indexed Redis cells fed by Flink, batched assignment every 2s, surge multipliers per cell, trip ledger in Postgres. p99 match ~1.4s.",
@@ -537,11 +579,16 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 80000,
     sloP99Ms: 500,
     budgetUsdPerHour: 800,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       { id: "nf-s1", kind: "brief", title: "Scope", instructionsMarkdown: "Scope encodes, manifest serving, steering, and offline downloads.", hints: ["Control plane vs data plane split."], gradingRules: [] },
       { id: "nf-s2", kind: "boe", title: "Back-of-envelope", instructionsMarkdown: "Estimate 5M x 5 Mbps = 25 Tbps edge, and per-title encode cost.", hints: ["OCA offloads 90 percent+."], gradingRules: [] },
       { id: "nf-s3", kind: "topology", title: "Topology", instructionsMarkdown: "CDN edge + blob origin + REST steering + Cassandra viewing state + Kafka telemetry.", hints: ["Steer to healthy OCA."], gradingRules: [{ id: "nf-g1", description: "CDN + blob + state", requiredResourceIds: ["cdn_edge", "blob_storage", "cassandra_store"], minNodeCount: 5, maxP99Ms: null, maxErrorRate: null, maxCostPerHourUsd: null, requiresMultiAz: true, points: 30 }] },
       { id: "nf-s4", kind: "api", title: "Playback API", instructionsMarkdown: "Design manifest + license + heartbeat endpoints with device limits.", hints: ["Signed manifests per session."], gradingRules: [] },
+      { id: "nf-chaos", kind: "chaos", title: "Chaos drill: origin cold miss wave", instructionsMarkdown: "A regional CDN purge sends every title request to origin at once. Viewing-state lookups queue, start-up p99 jumps, and retries multiply the wave. Show the breach, restore single-flight and shield caching, then verify recovery at full playback load. Chaos profile: multiplier ×1 for 180 seconds - exactly the configured values for this lab. Inject the configured chaos, watch the SLO breach, apply a mitigation, then verify recovery before grading.", hints: ["Edge should absorb the wave before origin.", "Show the p99 breach, then a later recovered sample at the target load: a calm steady state alone will not pass."], gradingRules: [{ id: "nf-cg1", description: "Breach and verified recovery under injected chaos", requiredResourceIds: ["cdn_edge", "blob_storage", "cassandra_store"], minNodeCount: 5, maxP99Ms: 1200, maxErrorRate: 0.05, maxCostPerHourUsd: 800, requiresMultiAz: false, points: 20 }] },
       { id: "nf-s5", kind: "review", title: "Review", instructionsMarkdown: "Defend per-title encodes and congestion-aware ladder switching.", hints: ["VMAF-guided bitrates."], gradingRules: [{ id: "nf-g2", description: "SLO/budget", requiredResourceIds: [], minNodeCount: 5, maxP99Ms: 600, maxErrorRate: 0.02, maxCostPerHourUsd: 800, requiresMultiAz: false, points: 20 }] },
     ],
     solutionMarkdown: "# Reference\n\nPer-title AV1/H.264 ladder pre-positioned on OCAs, steering API picks PoP by BGP + load, client ABR adapts. Start-up p99 ~350ms.",
@@ -557,6 +604,10 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 100000,
     sloP99Ms: 50,
     budgetUsdPerHour: 90,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       {
         id: "ac-s1",
@@ -696,11 +747,16 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 1000000,
     sloP99Ms: 20,
     budgetUsdPerHour: 500,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       { id: "ddb-s1", kind: "brief", title: "Scope", instructionsMarkdown: "Define Get/Put/Delete, conditional writes, GSIs, and on-demand vs provisioned.", hints: ["Single-digit ms at any scale."], gradingRules: [] },
       { id: "ddb-s2", kind: "boe", title: "Back-of-envelope", instructionsMarkdown: "Compute partitions for 1M RPS (3k RPS/partition -> 334 partitions) and storage nodes.", hints: ["Over-partition 2x."], gradingRules: [] },
       { id: "ddb-s3", kind: "topology", title: "Topology", instructionsMarkdown: "Gateway + consistent-hash ring + LSM storage nodes + gossip membership + stream processor for GSIs.", hints: ["N=3, W=2, R=2."], gradingRules: [{ id: "ddb-g1", description: "Wide-column + ring + gossip concepts", requiredResourceIds: ["cassandra_store", "dns_load_balancer", "kafka_stream"], minNodeCount: 4, maxP99Ms: null, maxErrorRate: null, maxCostPerHourUsd: null, requiresMultiAz: true, points: 30 }] },
       { id: "ddb-s4", kind: "data_model", title: "Partition model", instructionsMarkdown: "Design partition keys, sort keys, and GSI backfill via log replay.", hints: ["Uniform random suffix for hot tenants."], gradingRules: [] },
+      { id: "ddb-chaos", kind: "chaos", title: "Chaos drill: ring membership flap", instructionsMarkdown: "A network partition makes two token-ring owners believe the other is dead. Writes to the affected ranges time out and p99 climbs past the point-lookup SLO. Demonstrate the breach, let hinted handoff drain, and verify a consistent recovered ring at target load. Chaos profile: multiplier ×1 for 180 seconds - exactly the configured values for this lab. Inject the configured chaos, watch the SLO breach, apply a mitigation, then verify recovery before grading.", hints: ["Gossip convergence and hinted handoff are your recovery story.", "Show the p99 breach, then a later recovered sample at the target load: a calm steady state alone will not pass."], gradingRules: [{ id: "ddb-cg1", description: "Breach and verified recovery under injected chaos", requiredResourceIds: ["cassandra_store", "dns_load_balancer", "kafka_stream"], minNodeCount: 4, maxP99Ms: 60, maxErrorRate: 0.05, maxCostPerHourUsd: 500, requiresMultiAz: false, points: 20 }] },
       { id: "ddb-s5", kind: "review", title: "Review", instructionsMarkdown: "Defend vector-clock reconciliation and why last-write-wins needs app help.", hints: ["Dotted version vectors."], gradingRules: [{ id: "ddb-g2", description: "SLO/budget", requiredResourceIds: [], minNodeCount: 4, maxP99Ms: 30, maxErrorRate: 0.01, maxCostPerHourUsd: 500, requiresMultiAz: false, points: 20 }] },
     ],
     solutionMarkdown: "# Reference\n\nConsistent-hash ring (Murmur3), N=3 LSM replicas, QUORUM writes, Merkle weekly repair, GSI via commit-log tailing. p99 ~12ms.",
@@ -715,11 +771,16 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 30000,
     sloP99Ms: 800,
     budgetUsdPerHour: 70,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       { id: "nt-s1", kind: "brief", title: "Scope", instructionsMarkdown: "Define channels, templates, prefs, quiet hours, and per-provider budgets.", hints: ["Preference center is the contract."], gradingRules: [] },
       { id: "nt-s2", kind: "boe", title: "Back-of-envelope", instructionsMarkdown: "Compute fan-out and provider cost per 1k pushes vs SMS.", hints: ["SMS 100x push cost."], gradingRules: [] },
       { id: "nt-s3", kind: "topology", title: "Topology", instructionsMarkdown: "Event bus + template service + worker fleet + queue per provider + rate limiter.", hints: ["Per-provider queues isolate outages."], gradingRules: [{ id: "nt-g1", description: "Bus + queue + limiter + workers", requiredResourceIds: ["event_bus", "message_queue", "rate_limiter", "background_worker"], minNodeCount: 4, maxP99Ms: null, maxErrorRate: null, maxCostPerHourUsd: null, requiresMultiAz: true, points: 30 }] },
       { id: "nt-s4", kind: "api", title: "Send API", instructionsMarkdown: "Design POST /sends with idempotency, render preview, and quiet-hour evaluation.", hints: ["Evaluate prefs at send time."], gradingRules: [] },
+      { id: "nt-chaos", kind: "chaos", title: "Chaos drill: provider brownout", instructionsMarkdown: "One SMS provider starts returning slow 5xx responses and the shared notification queue backs up behind it. Delivery latency spikes and retry storms threaten the healthy providers. Show the breach, isolate the provider with per-provider queues and retry budgets, then verify recovery. Chaos profile: multiplier ×1 for 180 seconds - exactly the configured values for this lab. Inject the configured chaos, watch the SLO breach, apply a mitigation, then verify recovery before grading.", hints: ["Per-provider queues must isolate the failing provider.", "Show the p99 breach, then a later recovered sample at the target load: a calm steady state alone will not pass."], gradingRules: [{ id: "nt-cg1", description: "Breach and verified recovery under injected chaos", requiredResourceIds: ["event_bus", "message_queue", "rate_limiter", "background_worker"], minNodeCount: 4, maxP99Ms: 1800, maxErrorRate: 0.05, maxCostPerHourUsd: 70, requiresMultiAz: false, points: 20 }] },
       { id: "nt-s5", kind: "review", title: "Review", instructionsMarkdown: "Explain provider failover and retry budgets that stop SMS storms.", hints: ["20 percent retry budget."], gradingRules: [{ id: "nt-g2", description: "SLO/budget", requiredResourceIds: [], minNodeCount: 4, maxP99Ms: 900, maxErrorRate: 0.03, maxCostPerHourUsd: 70, requiresMultiAz: false, points: 20 }] },
     ],
     solutionMarkdown: "# Reference\n\nEventBridge intake -> Flink pref filter -> per-provider SQS -> workers with token buckets -> DLQ review. Push p99 ~400ms.",
@@ -734,11 +795,16 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 40000,
     sloP99Ms: 300,
     budgetUsdPerHour: 200,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       { id: "dbx-s1", kind: "brief", title: "Scope", instructionsMarkdown: "Define block-level delta, conflicts (forked copies), sharing links, and LAN sync.", hints: ["4 MB content-defined chunks."], gradingRules: [] },
       { id: "dbx-s2", kind: "boe", title: "Back-of-envelope", instructionsMarkdown: "Compute chunk index rows and dedup savings (30 percent).", hints: ["SHA-256 per chunk."], gradingRules: [] },
       { id: "dbx-s3", kind: "topology", title: "Topology", instructionsMarkdown: "REST metadata + blob chunks + Postgres namespace + Redis locks + notifier stream.", hints: ["Metadata separate from blocks."], gradingRules: [{ id: "dbx-g1", description: "Blob + metadata + cache", requiredResourceIds: ["blob_storage", "postgres_db", "redis_cache"], minNodeCount: 4, maxP99Ms: null, maxErrorRate: null, maxCostPerHourUsd: null, requiresMultiAz: true, points: 30 }] },
       { id: "dbx-s4", kind: "data_model", title: "Namespace model", instructionsMarkdown: "Model inodes, versions, and chunk manifests with Merkle roots.", hints: ["Merkle syncs deltas only."], gradingRules: [] },
+      { id: "dbx-chaos", kind: "chaos", title: "Chaos drill: metadata tier failover", instructionsMarkdown: "The Postgres primary fails over while a large sync is uploading chunks. Metadata lookups slow, lock lease renewal times out, and clients retry uploads. Show the breach, protect the lease path, and verify recovered namespace operations at target load. Chaos profile: multiplier ×1 for 180 seconds - exactly the configured values for this lab. Inject the configured chaos, watch the SLO breach, apply a mitigation, then verify recovery before grading.", hints: ["Chunk uploads must continue while metadata fails over.", "Show the p99 breach, then a later recovered sample at the target load: a calm steady state alone will not pass."], gradingRules: [{ id: "dbx-cg1", description: "Breach and verified recovery under injected chaos", requiredResourceIds: ["blob_storage", "postgres_db", "redis_cache"], minNodeCount: 4, maxP99Ms: 700, maxErrorRate: 0.05, maxCostPerHourUsd: 200, requiresMultiAz: false, points: 20 }] },
       { id: "dbx-s5", kind: "review", title: "Review", instructionsMarkdown: "Defend dedup privacy (convergent encryption limits) and conflict UX.", hints: ["Per-user keys beat global dedup for privacy."], gradingRules: [{ id: "dbx-g2", description: "SLO/budget", requiredResourceIds: [], minNodeCount: 4, maxP99Ms: 350, maxErrorRate: 0.02, maxCostPerHourUsd: 200, requiresMultiAz: false, points: 20 }] },
     ],
     solutionMarkdown: "# Reference\n\nChunker -> S3 blocks (deduped) -> Postgres namespace journal -> notifier long-poll. Syncs deltas via Merkle compare. p99 ~180ms metadata.",
@@ -754,6 +820,10 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 50000,
     sloP99Ms: 10,
     budgetUsdPerHour: 25,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       {
         id: "rl-s1",
@@ -853,11 +923,16 @@ export const GUIDED_LABS: GuidedLab[] = [
     targetRps: 50,
     sloP99Ms: 9000,
     budgetUsdPerHour: 180,
+    chaosMultiplier: 1,
+    chaosDurationSeconds: 180,
+    gradingPolicy: { minLoadFraction: 0.8, minSloDurationSeconds: 2, minEvidenceTicks: 20, requireTrajectory: true },
+
     stages: [
       { id: "rag-s1", kind: "brief", title: "Scope", instructionsMarkdown: "Define retrieval corpus, tools (order lookup, refund), guardrails, and human escalation.", hints: ["Gates for refunds."], gradingRules: [] },
       { id: "rag-s2", kind: "boe", title: "Back-of-envelope", instructionsMarkdown: "Compute 8 LLM calls/task x 500 tasks = 4k calls/min; vector RAM for 5M chunks.", hints: ["~15 GB embeddings."], gradingRules: [] },
       { id: "rag-s3", kind: "topology", title: "Topology", instructionsMarkdown: "Orchestrator + vector DB + LLM pool + Redis session cache + Postgres tickets + search hybrid.", hints: ["Cache retrieval per ticket."], gradingRules: [{ id: "rag-g1", description: "Agent + vector + LLM + cache", requiredResourceIds: ["agent_orchestrator", "vector_database", "llm_inference", "redis_cache"], minNodeCount: 5, maxP99Ms: null, maxErrorRate: null, maxCostPerHourUsd: null, requiresMultiAz: false, points: 30 }] },
       { id: "rag-s4", kind: "data_model", title: "Memory model", instructionsMarkdown: "Design ticket scratchpad, long-term vector memory with consent, and citation store.", hints: ["Cite chunk IDs in answers."], gradingRules: [] },
+      { id: "rag-chaos", kind: "chaos", title: "Chaos drill: retrieval degradation", instructionsMarkdown: "The vector store starts timing out and the agent retries each retrieval, multiplying token spend and TTFT. Answers degrade while p99 blows past the step budget. Demonstrate the breach, apply cached retrieval and a hard step cap, then verify recovered answers at target load. Chaos profile: multiplier ×1 for 180 seconds - exactly the configured values for this lab. Inject the configured chaos, watch the SLO breach, apply a mitigation, then verify recovery before grading.", hints: ["Cache and step budgets must bound the failing retriever.", "Show the p99 breach, then a later recovered sample at the target load: a calm steady state alone will not pass."], gradingRules: [{ id: "rag-cg1", description: "Breach and verified recovery under injected chaos", requiredResourceIds: ["agent_orchestrator", "vector_database", "llm_inference", "redis_cache"], minNodeCount: 5, maxP99Ms: 19000, maxErrorRate: 0.05, maxCostPerHourUsd: 180, requiresMultiAz: false, points: 20 }] },
       { id: "rag-s5", kind: "review", title: "Review", instructionsMarkdown: "Defend faithfulness evals, PII redaction, and step budgets stopping runaway loops.", hints: ["12-step cap, $0.40/task cap."], gradingRules: [{ id: "rag-g2", description: "SLO/budget", requiredResourceIds: [], minNodeCount: 5, maxP99Ms: 9500, maxErrorRate: 0.05, maxCostPerHourUsd: 180, requiresMultiAz: false, points: 20 }] },
     ],
     solutionMarkdown: "# Reference\n\nOrchestrator (12-step cap) -> hybrid BM25+vector top-20 -> cross-encoder top-5 -> vLLM 8B draft then 70B escalate -> tool gates -> cited answer. Faithfulness 92 percent, p99 7.8s.",

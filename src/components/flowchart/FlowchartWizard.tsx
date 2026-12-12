@@ -3,7 +3,6 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { compressToEncodedURIComponent } from 'lz-string';
 import { AlertTriangle, ArrowLeft, BookOpen, Check, ClipboardCopy, Play, RotateCcw, Sparkles } from '@/components/ui/icons';
 import {
   FLOWCHART_LEAVES,
@@ -13,6 +12,11 @@ import {
   type FlowchartLeaf,
 } from '@/data/designFlowchart';
 import { ENCYCLOPEDIA_MAP } from '@/data/encyclopediaData';
+import {
+  buildSceneFileJson,
+  encodeSceneShare,
+  type PersistedCanvasState,
+} from '@/store/canvasPersistence';
 import { SCENE_VERSION, useCanvasStore } from '@/store/useCanvasStore';
 
 /**
@@ -47,24 +51,66 @@ function presetToScenePayload(leaf: FlowchartLeaf) {
   };
 }
 
+/**
+ * Canonical store shape for sharing. Every `/s#` producer must feed this into
+ * `encodeSceneShare()` so the same bounded codec, custom-resource policy and
+ * JSON fallback apply as on the canvas and workspace share actions.
+ */
+function presetToSceneState(leaf: FlowchartLeaf): PersistedCanvasState {
+  return {
+    nodes: leaf.presetNodes.map((n) => ({
+      id: n.id,
+      type: "resource" as const,
+      position: { x: n.x, y: n.y },
+      data: {
+        resourceId: n.resourceId,
+        label: n.label,
+        overrides: n.overrides ?? {},
+        semanticZoomLevel: 2 as const,
+      },
+      selected: false,
+    })),
+    edges: leaf.presetEdges.map((e) => ({
+      id: `e_${e.source}_${e.target}`,
+      source: e.source,
+      target: e.target,
+      data: {},
+      selected: false,
+    })),
+    sceneName: leaf.patternName,
+    edgeStyle: "smoothstep",
+    semanticZoomLevel: 2,
+  };
+}
+
+function slugifySceneName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "untitled";
+}
+
 export function FlowchartWizard() {
   const router = useRouter();
   const [currentId, setCurrentId] = useState(FLOWCHART_START_ID);
   const [trail, setTrail] = useState<TrailEntry[]>([]);
   const [shareState, setShareState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [shareFailure, setShareFailure] = useState<string | null>(null);
 
   const step = useMemo(() => getFlowchartStep(currentId) ?? FLOWCHART_STEPS[FLOWCHART_START_ID]!, [currentId]);
+
+  const resetShare = () => {
+    setShareState('idle');
+    setShareFailure(null);
+  };
 
   const choose = (label: string, next: string) => {
     setTrail((t) => [...t, { label, stepId: currentId }]);
     setCurrentId(next);
-    setShareState('idle');
+    resetShare();
   };
 
   const jumpTo = (leafId: string) => {
     setTrail([]);
     setCurrentId(leafId);
-    setShareState('idle');
+    resetShare();
   };
 
   const goBack = () => {
@@ -72,13 +118,13 @@ export function FlowchartWizard() {
     if (!last) return;
     setTrail((t) => t.slice(0, -1));
     setCurrentId(last.stepId);
-    setShareState('idle');
+    resetShare();
   };
 
   const startOver = () => {
     setTrail([]);
     setCurrentId(FLOWCHART_START_ID);
-    setShareState('idle');
+    resetShare();
   };
 
   const openInCanvas = (leaf: FlowchartLeaf) => {
@@ -90,12 +136,35 @@ export function FlowchartWizard() {
   };
 
   const copyShareLink = async (leaf: FlowchartLeaf) => {
+    const scene = presetToSceneState(leaf);
+    const result = encodeSceneShare(scene);
+    if (!result.ok || !result.encoded) {
+      // Oversized/invalid scenes fall back to the canonical JSON file — never
+      // to an unbounded /s# fragment. Mirror the workspace share failure path.
+      const reason = result.reason ?? "This preset could not be shared.";
+      try {
+        const json = buildSceneFileJson(scene);
+        const blob = new Blob([json], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `syscraft-${slugifySceneName(leaf.patternName)}.syscraft.json`;
+        anchor.click();
+        URL.revokeObjectURL(url);
+        setShareFailure(`${reason} A JSON file was exported instead.`);
+      } catch {
+        setShareFailure(reason);
+      }
+      setShareState('failed');
+      return;
+    }
     try {
-      const encoded = compressToEncodedURIComponent(JSON.stringify(presetToScenePayload(leaf)));
-      const url = `${window.location.origin}/s#${encoded}`;
+      const url = `${window.location.origin}/s#${result.encoded}`;
       await navigator.clipboard.writeText(url);
+      setShareFailure(null);
       setShareState('copied');
     } catch {
+      setShareFailure('Clipboard blocked — copy from the URL bar instead.');
       setShareState('failed');
     }
   };
@@ -170,6 +239,7 @@ export function FlowchartWizard() {
         <LeafPanel
           leaf={step}
           shareState={shareState}
+          shareFailure={shareFailure}
           onOpenCanvas={() => openInCanvas(step)}
           onCopyLink={() => void copyShareLink(step)}
           onBack={trail.length > 0 ? goBack : startOver}
@@ -202,12 +272,14 @@ export function FlowchartWizard() {
 function LeafPanel({
   leaf,
   shareState,
+  shareFailure,
   onOpenCanvas,
   onCopyLink,
   onBack,
 }: {
   leaf: FlowchartLeaf;
   shareState: 'idle' | 'copied' | 'failed';
+  shareFailure: string | null;
   onOpenCanvas: () => void;
   onCopyLink: () => void;
   onBack: () => void;
@@ -287,7 +359,11 @@ function LeafPanel({
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
           Back
         </button>
-        {shareState === 'failed' && <span className="text-[11.5px] text-amber-400">Clipboard blocked — copy from the URL bar instead.</span>}
+        {shareState === 'failed' && (
+          <span className="text-[11.5px] text-amber-400">
+            {shareFailure ?? 'Clipboard blocked — copy from the URL bar instead.'}
+          </span>
+        )}
       </div>
 
       <p className="mt-4 text-[11px] leading-relaxed text-zinc-600">

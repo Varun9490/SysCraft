@@ -1,3 +1,4 @@
+import { UNKNOWN_RESOURCE_COST_PER_HOUR_USD } from "@/engine/resourceDefaults";
 import type { ResourceCategory, StorageEngine } from "@/types/resource";
 import { listCustomResources } from "./db";
 
@@ -35,6 +36,35 @@ export interface CustomResourceSpec {
 
 const registry = new Map<string, CustomResourceSpec>();
 
+/**
+ * Every mutation bumps a revision and notifies subscribers. The simulation
+ * store subscribes so cached metadata is invalidated and the Worker is
+ * resynchronised immediately — registration and hydration never leave stale
+ * generic-compute physics behind (SIM-07).
+ */
+let registryRevision = 0;
+const listeners = new Set<(revision: number) => void>();
+
+export function getCustomResourceRegistryRevision(): number {
+  return registryRevision;
+}
+
+export function notifyCustomResourceRegistry(): void {
+  registryRevision += 1;
+  for (const listener of [...listeners]) {
+    try {
+      listener(registryRevision);
+    } catch {
+      /* a broken subscriber must not block registration */
+    }
+  }
+}
+
+export function subscribeToCustomResourceRegistry(listener: (revision: number) => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 export const CATEGORY_COLORS: Record<ResourceCategory, string> = {
   edge: "#CDA86A",
   compute: "#a78bfa",
@@ -55,6 +85,7 @@ export const CATEGORY_COLORS: Record<ResourceCategory, string> = {
 
 export function registerCustomResource(spec: CustomResourceSpec): void {
   registry.set(spec.id, spec);
+  notifyCustomResourceRegistry();
 }
 
 export function getCustomResource(id: string): CustomResourceSpec | undefined {
@@ -88,7 +119,7 @@ export function makeCustomSpec(partial: {
     baseP99Ms: Math.max(0, partial.baseP50Ms * 5),
     maxConcurrency: 500,
     replicationFactor: 2,
-    costPerHourUsd: Math.max(0, partial.costPerHourUsd ?? 0.12),
+    costPerHourUsd: Math.max(0, partial.costPerHourUsd ?? UNKNOWN_RESOURCE_COST_PER_HOUR_USD),
     storageEngine: "none",
     writeRatio: 0.2,
     cacheHitRate: partial.category === "cache" ? 0.9 : 0,
@@ -123,8 +154,12 @@ export async function hydrateCustomResourcesFromDb(): Promise<number> {
         /* skip corrupt rows */
       }
     }
+    // Always announce hydration completion, even with zero rows, so the first
+    // metadata resolution after hydration cannot reuse a pre-hydration cache.
+    notifyCustomResourceRegistry();
     return count;
   } catch {
+    notifyCustomResourceRegistry();
     return 0;
   }
 }
